@@ -20,7 +20,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
-filetime.workspace = true
 walkdir.workspace = true
 uuid.workspace = true
 rand.workspace = true

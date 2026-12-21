@@ -63,7 +63,6 @@ rand = "0.9"
 parking_lot = "0.12"
 async-trait = "0.1"
 csv = "1"
-filetime = "0.2"
 walkdir = "2"
 dirs = "6"
 

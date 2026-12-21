@@ -301,11 +301,11 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
     match result {
         Ok(bytes) => {
             if item.mtime_ms > 0 {
-                let ft = filetime::FileTime::from_unix_time(
-                    item.mtime_ms / 1000,
-                    ((item.mtime_ms % 1000) * 1_000_000) as u32,
-                );
-                let _ = filetime::set_file_mtime(&final_path, ft);
+                // 保留远端修改时间，便于用户按时间整理（失败不影响下载结果）
+                let t = std::time::UNIX_EPOCH + Duration::from_millis(item.mtime_ms as u64);
+                if let Ok(f) = std::fs::File::options().write(true).open(&final_path) {
+                    let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
+                }
             }
             sh.ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
             Outcome::Done {
