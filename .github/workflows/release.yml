@@ -98,12 +98,15 @@ jobs:
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
+          # 私钥是一行 Base64；从文件复制进 Secret 时常带结尾换行，minisign 解码会失败，这里去掉
+          KEY=$(printf %s "$KEY" | tr -d '\r\n')
+          if [ -n "$KEY" ]; then echo "::add-mask::$KEY"; echo "TAURI_SIGNING_PRIVATE_KEY=$KEY" >> "$GITHUB_ENV"; fi
           if [ -n "$KEY" ]; then echo "args=--config ${{ github.workspace }}/src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT";
           else echo "::warning::未设置 TAURI_SIGNING_PRIVATE_KEY，不生成升级包"; fi
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # TAURI_SIGNING_PRIVATE_KEY 由上一步去掉换行后写入 GITHUB_ENV
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: src-tauri
@@ -158,6 +161,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          TAURI_SIGNING_PRIVATE_KEY=$(printf %s "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\r\n'); export TAURI_SIGNING_PRIVATE_KEY
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "::warning::无签名私钥，跳过 policy.json"; exit 0; fi
           min=$(node -p 'require("./update-policy.json").minimum')
           if [ "${{ inputs.force }}" = "true" ]; then min="${{ inputs.version }}"; fi
