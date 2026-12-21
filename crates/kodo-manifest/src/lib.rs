@@ -355,6 +355,38 @@ impl Manifest {
         Ok(())
     }
 
+    /// 与 `apply_list_page` 相同，但把本游标拆成若干新游标（各带起始 marker），本游标标记完成。原子提交。
+    pub fn apply_list_page_split(
+        &self,
+        generation: i64,
+        cursor: &str,
+        objects: &[RemoteObject],
+        sub_prefixes: &[String],
+        new_cursors: &[(String, String)],
+    ) -> Result<()> {
+        let mut c = self.writer.lock();
+        let tx = c.transaction()?;
+        upsert_objects(&tx, generation, objects, false)?;
+        for sp in sub_prefixes {
+            tx.execute(
+                "INSERT OR IGNORE INTO list_cursor(prefix, marker, done, generation) VALUES (?1, NULL, 0, ?2)",
+                params![sp, generation],
+            )?;
+        }
+        for (id, marker) in new_cursors {
+            tx.execute(
+                "INSERT OR IGNORE INTO list_cursor(prefix, marker, done, generation) VALUES (?1, ?2, 0, ?3)",
+                params![id, marker, generation],
+            )?;
+        }
+        tx.execute(
+            "UPDATE list_cursor SET marker = NULL, done = 1 WHERE prefix = ?1",
+            params![cursor],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// 直接写入对象（导入清单、上传遍历）。
     pub fn upsert(
         &self,

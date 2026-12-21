@@ -440,7 +440,11 @@ fn list(s: &S, q: &HashMap<String, String>) -> Response {
         .unwrap_or(1000)
         .clamp(1, 1000);
     let delimiter = q.get("delimiter").map(|d| d == "/").unwrap_or(false);
-    let marker = q.get("marker").cloned().unwrap_or_default();
+    // 与公有云一致：marker 是 {"c":0,"k":key} 的 URL 安全 Base64
+    let marker = q
+        .get("marker")
+        .map(|m| kodo_client::marker::marker_key(m).unwrap_or_else(|| m.clone()))
+        .unwrap_or_default();
     let bs = s.buckets.read();
     let Some(bk) = bs.get(&bucket) else {
         return err(631, "no such bucket");
@@ -449,6 +453,9 @@ fn list(s: &S, q: &HashMap<String, String>) -> Response {
     let mut prefixes: Vec<String> = Vec::new();
     let mut cursor: Bound<String> = if marker.is_empty() {
         Bound::Included(prefix.clone())
+    } else if delimiter && marker.ends_with('/') {
+        // 上一页停在一个子目录上：跳过整个子目录
+        Bound::Excluded(format!("{marker}\u{10FFFF}"))
     } else {
         Bound::Excluded(marker)
     };
@@ -487,7 +494,7 @@ fn list(s: &S, q: &HashMap<String, String>) -> Response {
         v["commonPrefixes"] = json!(prefixes);
     }
     if more {
-        v["marker"] = json!(last);
+        v["marker"] = json!(kodo_client::marker::marker_after(&last));
     }
     Json(v).into_response()
 }

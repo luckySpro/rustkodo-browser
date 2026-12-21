@@ -5,10 +5,12 @@
 pub mod auth;
 pub mod error;
 mod kodo;
+pub mod marker;
 mod s3;
 pub mod sigv4;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,6 +49,12 @@ pub struct ClientConfig {
     pub timeout_secs: u64,
     /// 每个主机的空闲连接上限。
     pub pool_max_idle_per_host: usize,
+    /// 传输（下载/上传数据）使用的独立连接池数量。
+    ///
+    /// 七牛的下载端点走 HTTP/2，单个连接池会把所有并发请求复用到一条 TCP 连接上，
+    /// 受单连接拥塞窗口和服务端并发流上限约束，并发再高也快不起来。
+    /// 分成多个连接池后请求轮流分配，每个池各有一条（或多条）连接。
+    pub transfer_connections: usize,
 }
 
 impl Default for ClientConfig {
@@ -59,6 +67,7 @@ impl Default for ClientConfig {
             s3_path_style: false,
             timeout_secs: 60,
             pool_max_idle_per_host: 256,
+            transfer_connections: DEFAULT_TRANSFER_CONNECTIONS,
         }
     }
 }
@@ -109,10 +118,15 @@ pub struct MultipartPart {
     pub etag: String,
 }
 
+/// 传输连接池默认数量。实测（2026-12）七牛 S3 端点：1 个池 100 文件/秒，32 个池同并发下约 3 倍。
+pub const DEFAULT_TRANSFER_CONNECTIONS: usize = 32;
+
 struct Inner {
     cfg: ClientConfig,
     creds: Credentials,
     http: reqwest::Client,
+    transfer: Vec<reqwest::Client>,
+    next_transfer: AtomicUsize,
     hosts: Mutex<HashMap<String, BucketHosts>>,
 }
 
@@ -123,21 +137,29 @@ pub struct Client {
 
 impl Client {
     pub fn new(cfg: ClientConfig, creds: Credentials) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("RustKodo/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(cfg.timeout_secs.max(5)))
-            .pool_max_idle_per_host(cfg.pool_max_idle_per_host)
-            .pool_idle_timeout(Duration::from_secs(90))
-            .tcp_keepalive(Duration::from_secs(30))
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|e| ClientError::Invalid(e.to_string()))?;
+        let build = || {
+            reqwest::Client::builder()
+                .user_agent(concat!("RustKodo/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(cfg.timeout_secs.max(5)))
+                .pool_max_idle_per_host(cfg.pool_max_idle_per_host)
+                .pool_idle_timeout(Duration::from_secs(90))
+                .tcp_keepalive(Duration::from_secs(30))
+                .tcp_nodelay(true)
+                .build()
+                .map_err(|e| ClientError::Invalid(e.to_string()))
+        };
+        let http = build()?;
+        let transfer = (0..cfg.transfer_connections.clamp(1, 256))
+            .map(|_| build())
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             inner: Arc::new(Inner {
                 cfg,
                 creds,
                 http,
+                transfer,
+                next_transfer: AtomicUsize::new(0),
                 hosts: Mutex::new(HashMap::new()),
             }),
         })
@@ -153,6 +175,13 @@ impl Client {
 
     pub fn http(&self) -> &reqwest::Client {
         &self.inner.http
+    }
+
+    /// 传输数据用的连接池（轮流分配，避免所有请求挤在一条 HTTP/2 连接上）。
+    pub fn transfer_http(&self) -> &reqwest::Client {
+        let t = &self.inner.transfer;
+        let i = self.inner.next_transfer.fetch_add(1, Ordering::Relaxed) % t.len();
+        &t[i]
     }
 
     pub fn mode(&self) -> Mode {
@@ -264,7 +293,7 @@ impl Client {
 
     /// GET 下载，可带 Range（闭区间）。返回成功的响应体流。
     pub async fn get(&self, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response> {
-        let mut req = self.http().get(url);
+        let mut req = self.transfer_http().get(url);
         if let Some((a, b)) = range {
             req = req.header(reqwest::header::RANGE, format!("bytes={a}-{b}"));
         }

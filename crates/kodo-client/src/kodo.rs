@@ -360,7 +360,7 @@ pub async fn form_upload(
             reqwest::multipart::Part::stream(data).file_name(file_name),
         );
     let resp = c
-        .http()
+        .transfer_http()
         .post(format!("{}/", h.up))
         .multipart(form)
         .send()
@@ -392,7 +392,7 @@ async fn up_call(
     body: Bytes,
 ) -> Result<Value> {
     let resp = c
-        .http()
+        .transfer_http()
         .request(method, url)
         .header("Authorization", format!("UpToken {token}"))
         .header("Content-Type", content_type)

@@ -44,18 +44,21 @@ struct Conn {
     s3_region: Option<String>,
     #[arg(long, global = true)]
     s3_path_style: bool,
+    /// 传输连接池数量（多条连接并行，避免挤在一条 HTTP/2 连接上）
+    #[arg(long, global = true, default_value_t = kodo_client::DEFAULT_TRANSFER_CONNECTIONS)]
+    connections: usize,
 }
 
 #[derive(Args, Clone)]
 struct TOpts {
     /// 初始并发（小文件）
-    #[arg(long, default_value_t = 32)]
+    #[arg(long, default_value_t = 64)]
     concurrency: usize,
     /// 并发上限（自适应调整不超过此值）
-    #[arg(long, default_value_t = 128)]
+    #[arg(long, default_value_t = 512)]
     max_concurrency: usize,
     /// 列举并发
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = 16)]
     list_concurrency: usize,
     /// 分片阈值（MB）
     #[arg(long, default_value_t = 16)]
@@ -181,6 +184,7 @@ fn client_config(c: &Conn) -> ClientConfig {
         s3_endpoint: c.s3_endpoint.clone(),
         s3_region: c.s3_region.clone(),
         s3_path_style: c.s3_path_style,
+        transfer_connections: c.connections,
         ..Default::default()
     }
 }

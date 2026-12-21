@@ -33,6 +33,7 @@ impl Default for Settings {
             ..Default::default()
         };
         upload.concurrency = 16;
+        upload.max_concurrency = 128;
         Self {
             language: "system".into(),
             theme: "system".into(),
@@ -66,8 +67,15 @@ impl SettingsStore {
 
     pub fn load(&self) -> Result<Settings, String> {
         match std::fs::read(&self.path) {
-            Ok(b) => serde_json::from_slice(&b)
-                .map_err(|e| format!("设置文件解析失败（{}）：{e}", self.path.display())),
+            Ok(b) => {
+                let mut s: Settings = serde_json::from_slice(&b)
+                    .map_err(|e| format!("设置文件解析失败（{}）：{e}", self.path.display()))?;
+                // 旧版默认并发偏保守，没改过的升级到新默认
+                if s.download.upgrade_legacy_defaults() {
+                    let _ = self.save(&s);
+                }
+                Ok(s)
+            }
             Err(_) => Ok(Settings::default()),
         }
     }

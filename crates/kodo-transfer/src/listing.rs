@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use kodo_client::ClientError;
 use kodo_core::RemoteObject;
@@ -147,27 +146,96 @@ impl Drop for ListingFlag<'_> {
     }
 }
 
+/// 平铺大目录拆分的边界字符（按字节序）。
+const SPLIT_ALPHABET: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+/// 游标 id 中前缀与上界的分隔符（key 中几乎不会出现的控制字符）。
+const RANGE_SEP: char = '\u{1}';
+
+/// 游标 id → (前缀, 区间上界)。普通游标没有上界；区间游标上界为空表示到末尾。
+fn parse_cursor(id: &str) -> (&str, Option<&str>) {
+    match id.split_once(RANGE_SEP) {
+        Some((p, hi)) => (p, Some(hi)),
+        None => (id, None),
+    }
+}
+
+/// 第一页之后把剩余部分按首字符切成多个区间并行列举。
+///
+/// `last_key` 是第一页最后一个 key（下一页从它之后开始）。返回 (游标 id, 起始 marker)。
+fn split_ranges(prefix: &str, last_key: &str, next_marker: &str) -> Vec<(String, String)> {
+    let Some(ch) = last_key.strip_prefix(prefix).and_then(|r| r.chars().next()) else {
+        return Vec::new();
+    };
+    let bounds: Vec<char> = SPLIT_ALPHABET.chars().filter(|b| *b > ch).collect();
+    if bounds.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(bounds.len() + 1);
+    out.push((
+        format!("{prefix}{RANGE_SEP}{}", bounds[0]),
+        next_marker.to_string(),
+    ));
+    for (i, lo) in bounds.iter().enumerate() {
+        let hi = bounds.get(i + 1).map(|c| c.to_string()).unwrap_or_default();
+        // 从 lo 之前的最大可能 key 之后开始，确保恰好等于 prefix+lo 的 key 也被列到
+        let pred = char::from_u32(*lo as u32 - 1).unwrap_or(*lo);
+        let start = format!("{prefix}{pred}\u{10FFFF}");
+        out.push((
+            format!("{prefix}{RANGE_SEP}{hi}"),
+            kodo_client::marker::marker_after(&start),
+        ));
+    }
+    out
+}
+
 async fn list_one_page(
     ctx: &RunContext,
     bucket: &str,
-    prefix: &str,
+    cursor: &str,
     marker: Option<String>,
     generation: i64,
 ) -> Result<(), String> {
+    let (prefix, range_hi) = parse_cursor(cursor);
     let page = with_retry(ctx, || {
         ctx.client
             .list(bucket, prefix, true, marker.as_deref(), PAGE_LIMIT)
     })
     .await
     .map_err(|e| format!("列举 {prefix:?} 失败: {e}"))?;
-    let n = page.objects.len() as u64;
-    let objects: Vec<RemoteObject> = page.objects;
-    let subs = page.common_prefixes;
-    let next = page.next_marker;
+    let mut objects: Vec<RemoteObject> = page.objects;
+    let mut subs = page.common_prefixes;
+    let mut next = page.next_marker;
+
+    // 区间游标：只保留上界之前的部分，越界即本区间完成
+    if let Some(hi) = range_hi.filter(|h| !h.is_empty()) {
+        let hi_key = format!("{prefix}{hi}");
+        let before = objects.len() + subs.len();
+        objects.retain(|o| o.key < hi_key);
+        subs.retain(|p| *p < hi_key);
+        if objects.len() + subs.len() < before {
+            next = None;
+        }
+    }
+
+    // 普通目录的第一页就满了：按首字符拆成多个区间并行列举（仅七牛原生模式）
+    let mut split = Vec::new();
+    if range_hi.is_none() && marker.is_none() && ctx.client.mode() == kodo_client::Mode::Kodo {
+        if let Some(nm) = next.as_deref() {
+            if let Some(last) = kodo_client::marker::marker_key(nm) {
+                split = split_ranges(prefix, &last, nm);
+            }
+        }
+    }
+
+    let n = objects.len() as u64;
     let m = ctx.manifest.clone();
-    let p = prefix.to_string();
+    let id = cursor.to_string();
     tokio::task::spawn_blocking(move || {
-        m.apply_list_page(generation, &p, &objects, &subs, next.as_deref(), false)
+        if split.is_empty() {
+            m.apply_list_page(generation, &id, &objects, &subs, next.as_deref(), false)
+        } else {
+            m.apply_list_page_split(generation, &id, &objects, &subs, &split)
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -198,5 +266,25 @@ where
     }
 }
 
-#[allow(dead_code)]
-const _: Duration = Duration::from_secs(0);
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn ranges_cover_rest_without_gaps() {
+        let r = split_ranges("d/", "d/c123", "M");
+        // 第一段从原 marker 继续，上界是 'd'
+        assert_eq!(r[0], (format!("d/{RANGE_SEP}d"), "M".to_string()));
+        // 每段上界依次递增，最后一段无上界
+        let his: Vec<&str> = r
+            .iter()
+            .map(|(id, _)| parse_cursor(id).1.unwrap())
+            .collect();
+        assert_eq!(his.last(), Some(&""));
+        assert_eq!(his.len(), "defghijklmnopqrstuvwxyz".len() + 1);
+        // 区间 [d, e) 的起点在 "d/c\u{10FFFF}" 之后，"d/d" 本身会被列到
+        let k = kodo_client::marker::marker_key(&r[1].1).unwrap();
+        assert!(k.as_str() < "d/d" && k.as_str() > "d/czzzz");
+        assert!(split_ranges("d/", "d/~x", "M").is_empty());
+    }
+}

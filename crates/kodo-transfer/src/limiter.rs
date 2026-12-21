@@ -14,6 +14,8 @@ pub struct Aimd {
     min: usize,
     max: AtomicUsize,
     successes: AtomicUsize,
+    /// 慢启动：尚未遇到拥塞时每次成功 +1（一轮翻倍），首次拥塞后转为加性增。
+    slow_start: std::sync::atomic::AtomicBool,
     last_cut: Mutex<Instant>,
     notify: Notify,
 }
@@ -39,6 +41,7 @@ impl Aimd {
             min,
             max: AtomicUsize::new(max),
             successes: AtomicUsize::new(0),
+            slow_start: std::sync::atomic::AtomicBool::new(true),
             last_cut: Mutex::new(Instant::now() - Duration::from_secs(10)),
             notify: Notify::new(),
         })
@@ -78,6 +81,13 @@ impl Aimd {
     }
 
     pub fn on_success(&self) {
+        if self.slow_start.load(Ordering::Relaxed) {
+            if self.limit() < self.max.load(Ordering::Relaxed) {
+                self.limit.fetch_add(1, Ordering::Relaxed);
+                self.notify.notify_one();
+            }
+            return;
+        }
         let s = self.successes.fetch_add(1, Ordering::Relaxed) + 1;
         let limit = self.limit();
         if s >= limit && limit < self.max.load(Ordering::Relaxed) {
@@ -94,6 +104,7 @@ impl Aimd {
             return;
         }
         *last = Instant::now();
+        self.slow_start.store(false, Ordering::Relaxed);
         let limit = self.limit();
         let new = (limit / 2).max(self.min);
         self.limit.store(new, Ordering::Relaxed);
@@ -152,14 +163,24 @@ mod tests {
     #[tokio::test]
     async fn aimd_grows_and_shrinks() {
         let a = Aimd::new(4, 1, 16);
+        // 慢启动：每次成功 +1，直到上限
+        for _ in 0..4 {
+            a.on_success();
+        }
+        assert_eq!(a.limit(), 8);
+        a.on_congestion();
+        assert_eq!(a.limit(), 4);
+        a.on_congestion(); // 冷却期内不再减
+        assert_eq!(a.limit(), 4);
+        // 拥塞后转为加性增：一轮（limit 次成功）+1
         for _ in 0..4 {
             a.on_success();
         }
         assert_eq!(a.limit(), 5);
-        a.on_congestion();
-        assert_eq!(a.limit(), 2);
-        a.on_congestion(); // 冷却期内不再减
-        assert_eq!(a.limit(), 2);
+        for _ in 0..100 {
+            a.on_success();
+        }
+        assert!(a.limit() <= 16);
     }
 
     #[tokio::test]
