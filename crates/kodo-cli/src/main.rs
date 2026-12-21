@@ -1,0 +1,429 @@
+//! rustkodo：七牛 Kodo 批量传输命令行。
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use kodo_client::{Client, ClientConfig, Credentials, Mode};
+use kodo_core::{ItemState, OverwritePolicy, TransferOptions};
+use kodo_transfer::manager::{NewDownload, NewUpload, TaskEvent};
+use kodo_transfer::{RunResult, TaskManager, TaskSummary};
+
+#[derive(Parser)]
+#[command(name = "rustkodo", version, about = "七牛 Kodo 海量文件下载/上传（清单续传、增量同步）")]
+struct Cli {
+    #[command(flatten)]
+    conn: Conn,
+    /// 任务清单目录
+    #[arg(long, global = true, env = "RUSTKODO_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Args, Clone)]
+struct Conn {
+    #[arg(long, global = true, env = "RUSTKODO_AK", hide_env_values = true)]
+    ak: Option<String>,
+    #[arg(long, global = true, env = "RUSTKODO_SK", hide_env_values = true)]
+    sk: Option<String>,
+    /// UC 地址（私有云）
+    #[arg(long, global = true, env = "RUSTKODO_UC_URL", default_value = kodo_client::DEFAULT_UC_URL)]
+    uc_url: String,
+    /// S3 兼容模式端点（设置后使用 S3 模式）
+    #[arg(long, global = true, env = "RUSTKODO_S3_ENDPOINT")]
+    s3_endpoint: Option<String>,
+    #[arg(long, global = true, env = "RUSTKODO_S3_REGION")]
+    s3_region: Option<String>,
+    #[arg(long, global = true)]
+    s3_path_style: bool,
+}
+
+#[derive(Args, Clone)]
+struct TOpts {
+    /// 初始并发（小文件）
+    #[arg(long, default_value_t = 32)]
+    concurrency: usize,
+    /// 并发上限（自适应调整不超过此值）
+    #[arg(long, default_value_t = 128)]
+    max_concurrency: usize,
+    /// 列举并发
+    #[arg(long, default_value_t = 8)]
+    list_concurrency: usize,
+    /// 分片阈值（MB）
+    #[arg(long, default_value_t = 16)]
+    multipart_threshold_mb: u64,
+    /// 分片大小（MB）
+    #[arg(long, default_value_t = 8)]
+    part_size_mb: u64,
+    /// 单文件分片并发
+    #[arg(long, default_value_t = 6)]
+    part_concurrency: usize,
+    /// 限速（KB/s，0 不限）
+    #[arg(long, default_value_t = 0)]
+    limit_kb: u64,
+    /// 已存在文件：skip-same / always / never
+    #[arg(long, default_value = "skip-same")]
+    overwrite: String,
+    /// 下载后按 qetag 严格校验
+    #[arg(long)]
+    verify: bool,
+    /// 下载域名（如 https://cdn.example.com），不填走 S3 端点
+    #[arg(long)]
+    domain: Option<String>,
+}
+
+impl TOpts {
+    fn build(&self) -> Result<TransferOptions> {
+        Ok(TransferOptions {
+            concurrency: self.concurrency,
+            max_concurrency: self.max_concurrency.max(self.concurrency),
+            list_concurrency: self.list_concurrency,
+            multipart_threshold: self.multipart_threshold_mb * 1024 * 1024,
+            part_size: self.part_size_mb * 1024 * 1024,
+            part_concurrency: self.part_concurrency,
+            speed_limit: self.limit_kb * 1024,
+            overwrite: match self.overwrite.as_str() {
+                "skip-same" => OverwritePolicy::SkipSame,
+                "always" => OverwritePolicy::Always,
+                "never" => OverwritePolicy::Never,
+                o => bail!("未知的 --overwrite: {o}"),
+            },
+            verify_hash: self.verify,
+            domain: self.domain.clone(),
+            ..Default::default()
+        })
+    }
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 列出空间
+    Buckets,
+    /// 列出目录
+    Ls {
+        bucket: String,
+        #[arg(default_value = "")]
+        prefix: String,
+    },
+    /// 下载文件或目录（目录以 / 结尾）
+    Download {
+        bucket: String,
+        /// 要下载的 key 或目录前缀；与 --keys-file 二选一
+        keys: Vec<String>,
+        #[arg(long, short)]
+        dest: PathBuf,
+        /// 按清单文件下载（每行一个 key，或含 key 列的 CSV）
+        #[arg(long)]
+        keys_file: Option<PathBuf>,
+        #[command(flatten)]
+        opts: TOpts,
+    },
+    /// 上传本地文件或目录
+    Upload {
+        bucket: String,
+        paths: Vec<PathBuf>,
+        /// 远端目标目录
+        #[arg(long, default_value = "")]
+        prefix: String,
+        #[command(flatten)]
+        opts: TOpts,
+    },
+    /// 列出任务
+    Tasks,
+    /// 继续任务
+    Resume { id: String },
+    /// 增量同步（重新列举，只传变化的部分）
+    Sync {
+        id: String,
+        /// 同步后删除远端已删除文件的本地副本
+        #[arg(long)]
+        delete_local: bool,
+        /// 删除时不再确认
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// 校验本地文件，缺失或损坏的重新排队
+    Verify {
+        id: String,
+        #[arg(long)]
+        strict: bool,
+    },
+    /// 失败的条目重试
+    Retry { id: String },
+    /// 导出清单 CSV
+    Export {
+        id: String,
+        out: PathBuf,
+        /// 只导出某状态：pending/done/failed/skipped/remote_deleted/need_restore
+        #[arg(long)]
+        state: Option<String>,
+    },
+    /// 删除任务（保留已下载文件）
+    Rm { id: String },
+}
+
+fn client_config(c: &Conn) -> ClientConfig {
+    ClientConfig {
+        mode: if c.s3_endpoint.is_some() { Mode::S3 } else { Mode::Kodo },
+        uc_url: c.uc_url.clone(),
+        s3_endpoint: c.s3_endpoint.clone(),
+        s3_region: c.s3_region.clone(),
+        s3_path_style: c.s3_path_style,
+        ..Default::default()
+    }
+}
+
+fn make_client(c: &Conn) -> Result<Client> {
+    let ak = c.ak.clone().ok_or_else(|| anyhow!("缺少 AccessKey（--ak 或环境变量 RUSTKODO_AK）"))?;
+    let sk = c.sk.clone().ok_or_else(|| anyhow!("缺少 SecretKey（--sk 或环境变量 RUSTKODO_SK）"))?;
+    Ok(Client::new(client_config(c), Credentials::new(ak, sk))?)
+}
+
+fn human(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < 4 {
+        v /= 1024.0;
+        i += 1;
+    }
+    format!("{v:.1}{}", U[i])
+}
+
+fn print_summary(s: &TaskSummary) {
+    let c = &s.counts;
+    println!(
+        "{}  {:<9} {:<8} {}  完成 {}/{}  失败 {}  跳过 {}  远端已删 {}  {}",
+        s.meta.id,
+        s.meta.kind.as_str(),
+        s.meta.status.as_str(),
+        s.meta.name,
+        c.done + c.skipped,
+        c.total,
+        c.failed + c.need_restore,
+        c.skipped,
+        c.remote_deleted,
+        human(c.bytes_done),
+    );
+}
+
+async fn run_and_watch(mgr: &Arc<TaskManager>, id: &str) -> Result<RunResult> {
+    watch(mgr, id, |m, id| m.start(id).map(|_| ())).await
+}
+
+/// 先订阅事件再触发（start/sync/retry），避免错过完成事件。
+async fn watch(
+    mgr: &Arc<TaskManager>,
+    id: &str,
+    trigger: impl FnOnce(&Arc<TaskManager>, &str) -> std::result::Result<(), String>,
+) -> Result<RunResult> {
+    let mut rx = mgr.subscribe();
+    trigger(mgr, id).map_err(|e| anyhow!(e))?;
+    let mgr2 = mgr.clone();
+    let id2 = id.to_string();
+    let ticker = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if let Ok(s) = mgr2.summary(&id2) {
+                let c = &s.counts;
+                let p = s.progress.unwrap_or_default();
+                eprint!(
+                    "\r{} 已完成 {}/{} 失败 {} | {}/s {:.0} 文件/s | 并发 {} 活动 {}{}   ",
+                    if p.listing { "列举中…" } else { "" },
+                    c.done + c.skipped,
+                    c.total,
+                    c.failed,
+                    human(p.bytes_per_sec),
+                    p.files_per_sec,
+                    p.concurrency,
+                    p.active,
+                    if p.listing { format!(" | 已列举 {}", p.listed_objects) } else { String::new() },
+                );
+                let _ = std::io::stderr().flush();
+            }
+        }
+    });
+    let ctrlc = {
+        let mgr = mgr.clone();
+        let id = id.to_string();
+        tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                eprintln!("\n正在暂停，进度已保存，可用 `rustkodo resume {id}` 继续…");
+                let _ = mgr.pause(&id);
+            }
+        })
+    };
+    let result = loop {
+        match rx.recv().await {
+            Ok(TaskEvent::Finished { id: fid, result }) if fid == id => break result,
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(e) => bail!(e),
+        }
+    };
+    ticker.abort();
+    ctrlc.abort();
+    eprintln!();
+    if let Ok(s) = mgr.summary(id) {
+        print_summary(&s);
+        if let Ok(groups) = mgr.error_groups(id) {
+            for g in groups {
+                println!("  失败原因 {:<14} {:>8} 个  例: {}", g.code, g.count, g.sample);
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt().with_env_filter(
+        tracing_subscriber::EnvFilter::try_from_env("RUSTKODO_LOG").unwrap_or_else(|_| "warn".into()),
+    ).with_writer(std::io::stderr).init();
+    let cli = Cli::parse();
+    let data_dir = cli
+        .data_dir
+        .clone()
+        .or_else(|| dirs::data_dir().map(|d| d.join("RustKodo")))
+        .context("无法确定数据目录，请用 --data-dir 指定")?;
+    let conn = cli.conn.clone();
+    let provider: kodo_transfer::ClientProvider = Arc::new(move |_p: &str| make_client(&conn).map_err(|e| e.to_string()));
+    let mgr = TaskManager::open(data_dir.join("tasks"), provider, false)?;
+    mgr.set_max_running(1);
+
+    match cli.cmd {
+        Cmd::Buckets => {
+            for b in make_client(&cli.conn)?.list_buckets().await? {
+                println!("{:<40} {:<8} {}", b.name, b.region, b.remark);
+            }
+        }
+        Cmd::Ls { bucket, prefix } => {
+            let c = make_client(&cli.conn)?;
+            let mut marker: Option<String> = None;
+            loop {
+                let p = c.list(&bucket, &prefix, true, marker.as_deref(), 1000).await?;
+                for d in &p.common_prefixes {
+                    println!("{:>12}  {d}", "DIR");
+                }
+                for o in &p.objects {
+                    println!("{:>12}  {}", human(o.size), o.key);
+                }
+                match p.next_marker {
+                    Some(m) => marker = Some(m),
+                    None => break,
+                }
+            }
+        }
+        Cmd::Download { bucket, keys, dest, keys_file, opts } => {
+            let spec = NewDownload {
+                profile_id: "cli".into(),
+                bucket,
+                region: String::new(),
+                keys,
+                dest: dest.to_string_lossy().into_owned(),
+                options: opts.build()?,
+                name: None,
+            };
+            let id = match keys_file {
+                Some(f) => mgr.create_download_from_list(spec, &f, false),
+                None => mgr.create_download(spec, false),
+            }
+            .map_err(|e| anyhow!(e))?;
+            println!("任务 {id}");
+            finish(run_and_watch(&mgr, &id).await?)?;
+        }
+        Cmd::Upload { bucket, paths, prefix, opts } => {
+            let id = mgr
+                .create_upload(
+                    NewUpload {
+                        profile_id: "cli".into(),
+                        bucket,
+                        region: String::new(),
+                        local_paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                        remote_prefix: prefix,
+                        options: opts.build()?,
+                        name: None,
+                    },
+                    false,
+                )
+                .map_err(|e| anyhow!(e))?;
+            println!("任务 {id}");
+            finish(run_and_watch(&mgr, &id).await?)?;
+        }
+        Cmd::Tasks => {
+            for s in mgr.list() {
+                print_summary(&s);
+            }
+        }
+        Cmd::Resume { id } => finish(run_and_watch(&mgr, &id).await?)?,
+        Cmd::Sync { id, delete_local, yes } => {
+            let r = watch(&mgr, &id, |m, id| m.sync(id)).await?;
+            if delete_local {
+                let n = mgr.summary(&id).map_err(|e| anyhow!(e))?.counts.remote_deleted;
+                if n > 0 {
+                    if !yes {
+                        eprint!("将删除 {n} 个本地文件（远端已删除），输入 yes 确认: ");
+                        let mut s = String::new();
+                        std::io::stdin().read_line(&mut s)?;
+                        if s.trim() != "yes" {
+                            println!("已取消删除");
+                            return finish(r);
+                        }
+                    }
+                    let d = mgr.delete_local_for_remote_deleted(&id).await.map_err(|e| anyhow!(e))?;
+                    println!("已删除 {d} 个本地文件");
+                }
+            }
+            finish(r)?;
+        }
+        Cmd::Verify { id, strict } => {
+            let n = mgr.verify_local(&id, strict).await.map_err(|e| anyhow!(e))?;
+            println!("{n} 个文件需要重新下载");
+            if n > 0 {
+                finish(run_and_watch(&mgr, &id).await?)?;
+            }
+        }
+        Cmd::Retry { id } => {
+            let mut n = 0;
+            let r = watch(&mgr, &id, |m, id| {
+                n = m.retry_failed(id, true)?;
+                if n == 0 {
+                    m.start(id)?;
+                }
+                Ok(())
+            })
+            .await?;
+            println!("{n} 个条目重新排队");
+            finish(r)?;
+        }
+        Cmd::Export { id, out, state } => {
+            let st = match state {
+                Some(s) => Some(ItemState::parse(&s).ok_or_else(|| anyhow!("未知状态 {s}"))?),
+                None => None,
+            };
+            let n = mgr.export_csv(&id, &out, st).map_err(|e| anyhow!(e))?;
+            println!("已导出 {n} 条到 {}", out.display());
+        }
+        Cmd::Rm { id } => {
+            mgr.remove(&id).await.map_err(|e| anyhow!(e))?;
+            println!("已删除任务 {id}");
+        }
+    }
+    Ok(())
+}
+
+fn finish(r: RunResult) -> Result<()> {
+    match r {
+        RunResult::Completed { failed: 0 } => Ok(()),
+        RunResult::Completed { failed } => {
+            eprintln!("{failed} 个文件失败，可用 `rustkodo retry <id>` 重试或 `rustkodo export <id> f.csv --state failed` 查看");
+            std::process::exit(2)
+        }
+        RunResult::Paused => std::process::exit(130),
+        RunResult::Error { message } => Err(anyhow!(message)),
+    }
+}
