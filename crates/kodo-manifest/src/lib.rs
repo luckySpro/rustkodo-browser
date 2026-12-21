@@ -337,6 +337,22 @@ impl Manifest {
         Ok(())
     }
 
+    /// 上传任务：写入本地文件条目（附带本地绝对路径）。
+    pub fn upsert_local(&self, generation: i64, entries: &[(RemoteObject, String)]) -> Result<()> {
+        let mut c = self.writer.lock();
+        let tx = c.transaction()?;
+        let objs: Vec<RemoteObject> = entries.iter().map(|(o, _)| o.clone()).collect();
+        upsert_objects_inner(&tx, generation, &objs, true, true)?;
+        {
+            let mut st = tx.prepare_cached("UPDATE item SET local_rel_path = ?2 WHERE key = ?1")?;
+            for (o, p) in entries {
+                st.execute(params![o.key, p])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// 列举完成：把本代没见到的条目标记为远端已删除，返回数量。
     pub fn finish_generation(&self, generation: i64) -> Result<u64> {
         let n = {
@@ -747,6 +763,16 @@ fn clamp_i64(v: u64) -> i64 {
 }
 
 fn upsert_objects(tx: &Transaction<'_>, generation: i64, objects: &[RemoteObject], compare_mtime: bool) -> Result<()> {
+    upsert_objects_inner(tx, generation, objects, compare_mtime, false)
+}
+
+fn upsert_objects_inner(
+    tx: &Transaction<'_>,
+    generation: i64,
+    objects: &[RemoteObject],
+    compare_mtime: bool,
+    keep_dir_markers: bool,
+) -> Result<()> {
     // changed: 大小变化，或双方都有 etag 且不同，或（上传任务）mtime 变化
     let sql = if compare_mtime {
         "INSERT INTO item(key, size, etag, mtime, storage_class, state, seen_gen, updated_at)
@@ -773,8 +799,8 @@ fn upsert_objects(tx: &Transaction<'_>, generation: i64, objects: &[RemoteObject
     let mut st = tx.prepare_cached(sql)?;
     let now = now_ms();
     for o in objects {
-        if o.key.ends_with('/') {
-            continue; // 目录占位对象
+        if o.key.ends_with('/') && !keep_dir_markers {
+            continue; // 下载时忽略目录占位对象
         }
         st.execute(params![o.key, o.size as i64, o.etag, o.mtime_ms, o.storage_class as i64, generation, now])?;
     }

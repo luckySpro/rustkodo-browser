@@ -1,0 +1,31 @@
+[package]
+name = "kodo-transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "传输引擎：并行列举、两级 worker 池、AIMD 自适应并发、限速、断点续传"
+
+[dependencies]
+kodo-core.workspace = true
+kodo-client.workspace = true
+kodo-manifest.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+bytes.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+filetime.workspace = true
+walkdir.workspace = true
+uuid.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+kodo-mock.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

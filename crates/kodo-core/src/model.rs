@@ -172,6 +172,8 @@ pub struct TransferOptions {
     pub skip_empty_dirs: bool,
     /// 下载域名（为空则由客户端自动选择）。
     pub domain: Option<String>,
+    /// 上传：存储类型（0 标准 1 低频 2 归档 3 深度归档 4 归档直读）。
+    pub storage_class: Option<u8>,
 }
 
 impl Default for TransferOptions {
@@ -190,6 +192,7 @@ impl Default for TransferOptions {
             max_attempts: 5,
             skip_empty_dirs: true,
             domain: None,
+            storage_class: None,
         }
     }
 }

@@ -407,7 +407,6 @@ async fn download(
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    latency(&s).await;
     s.stats.download_calls.fetch_add(1, Ordering::Relaxed);
     let faults = s.faults.read().clone();
     // 签名校验：token 之前的部分
@@ -428,6 +427,7 @@ async fn download(
         }
     }
     let guard = Guard(s.clone());
+    latency(&s).await;
     if faults.max_inflight_downloads > 0 && inflight > faults.max_inflight_downloads {
         s.stats.throttled.fetch_add(1, Ordering::Relaxed);
         return err(429, "too many requests");
