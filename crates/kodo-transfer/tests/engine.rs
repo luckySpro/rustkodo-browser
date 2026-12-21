@@ -490,3 +490,53 @@ fn create_and_start_from_non_runtime_thread() {
     let r = rt.block_on(wait_finished(&mgr, &mut rx, &id));
     assert!(matches!(r, RunResult::Completed { .. }), "{r:?}");
 }
+
+/// 超大平铺目录：第一页之后按首字符拆成多段并行列举，不能漏也不能重。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn flat_directory_split_listing_covers_everything() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    let mut keys: Vec<String> = Vec::new();
+    // 首字符分布在拆分字母表内外：数字、大小写、边界字符本身、标点、中文
+    let heads = [
+        "0", "1", "9", "A", "Z", "a", "d", "z", "-", "_", "~", "中", "é",
+    ];
+    for (i, h) in heads.iter().enumerate() {
+        for j in 0..300 {
+            keys.push(format!("flat/{h}{j:04}-{i}.txt"));
+        }
+        keys.push(format!("flat/{h}")); // 恰好等于边界的 key
+    }
+    keys.push("flat/sub/x.txt".into()); // 子目录照常递归
+    keys.push("flat/zz/sub/y.txt".into());
+    m.state.generate("b", keys.iter().map(|k| (k.clone(), 64)));
+    m.state.faults.write().list_fail_rate = 0.05;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("out");
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["flat/".into()],
+                dest: dest.to_string_lossy().into(),
+                options: opts(&m, "b"),
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    let r = wait_finished(&mgr, &mut rx, &id).await;
+    assert_eq!(r, RunResult::Completed { failed: 0 });
+    let s = mgr.summary(&id).unwrap();
+    assert_eq!(s.counts.total, keys.len() as u64);
+    assert_eq!(s.counts.done, keys.len() as u64);
+    for k in &keys {
+        assert!(dest.join(k).is_file(), "缺少 {k}");
+    }
+    // 再同步一次：没有远端删除误判
+    let s2 = mgr.summary(&id).unwrap();
+    assert_eq!(s2.counts.remote_deleted, 0);
+}

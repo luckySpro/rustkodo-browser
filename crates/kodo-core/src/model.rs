@@ -176,12 +176,27 @@ pub struct TransferOptions {
     pub storage_class: Option<u8>,
 }
 
+impl TransferOptions {
+    /// v0.1.0 的默认并发（32 起步、上限 128、列举 8）偏保守。
+    /// 用户没改过时（仍等于旧默认）升级到新默认，返回是否有改动。
+    pub fn upgrade_legacy_defaults(&mut self) -> bool {
+        if self.concurrency == 32 && self.max_concurrency == 128 && self.list_concurrency == 8 {
+            let d = Self::default();
+            self.concurrency = d.concurrency;
+            self.max_concurrency = d.max_concurrency;
+            self.list_concurrency = d.list_concurrency;
+            return true;
+        }
+        false
+    }
+}
+
 impl Default for TransferOptions {
     fn default() -> Self {
         Self {
-            concurrency: 32,
-            max_concurrency: 128,
-            list_concurrency: 8,
+            concurrency: 64,
+            max_concurrency: 512,
+            list_concurrency: 16,
             multipart_threshold: 16 * 1024 * 1024,
             part_size: 8 * 1024 * 1024,
             part_concurrency: 6,

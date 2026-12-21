@@ -45,6 +45,10 @@ pub async fn run(ctx: RunContext) -> RunResult {
         }
     };
     let mut opts = meta.options.clone();
+    if opts.upgrade_legacy_defaults() {
+        let o = opts.clone();
+        let _ = ctx.manifest.update_meta(|m| m.options = o);
+    }
     // 预检下载地址：没有指定域名且该区域没有 S3 端点时，改用空间绑定的第一个域名；
     // 仍不可用则整个任务报错，而不是让每个文件各自失败。
     if opts.domain.as_deref().unwrap_or("").is_empty() {

@@ -86,7 +86,7 @@ jobs:
             fs.writeFileSync(p, JSON.stringify(c, null, 2));
           ' "${{ inputs.version }}"
           sed -i.bak -E '0,/^version = ".*"/s//version = "${{ inputs.version }}"/' Cargo.toml && rm Cargo.toml.bak
-          if [ -z "$PUBKEY" ]; then echo "::warning::未设置 vars.TAURI_UPDATER_PUBKEY，本次安装包不具备升级能力"; fi
+          if grep -q REPLACE_WITH_MINISIGN_PUBLIC_KEY src-tauri/tauri.conf.json; then echo "::warning::tauri.conf.json 没有升级公钥，本次安装包不具备升级能力"; fi
       - name: Updater config (only with signing key)
         id: updcfg
         shell: bash

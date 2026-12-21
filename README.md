@@ -9,7 +9,7 @@
 | 问题 | 上游 kodo-browser 2.3.3 | RustKodo |
 | --- | --- | --- |
 | 量大就崩 | 每个文件一个内存任务对象，不分页 | 清单存 SQLite，调度器按批从库里取，内存与文件数无关（百万文件峰值 51 MB） |
-| 碎文件慢 | 目录串行递归列举；默认并发 1，上限 5；每个任务新建客户端 | 按子目录并行列举、边列边下；小文件池默认 32 并发、自适应到 128（可调到 512）；全局连接池复用 |
+| 碎文件慢 | 目录串行递归列举；默认并发 1，上限 5；每个任务新建客户端 | 按子目录并行列举，平铺大目录按首字符拆段并行列举，边列边下；小文件默认 64 并发、慢启动自适应到 512；32 个连接池分摊请求（不挤在一条 HTTP/2 连接上） |
 | 中断后 | 进度存在 kv 文件里，恢复有 bug | 每个文件的状态和大文件分片进度都在清单里，强杀后继续 |
 | 增量 | 无 | 重新列举时按 etag/大小对比，只下新增和变化的；远端删除的标记出来，可确认后同步删除本地 |
 | 限流 | 无 | 遇到 429/503 自动降并发（AIMD），恢复后再升 |
@@ -42,7 +42,7 @@
 ```sh
 export RUSTKODO_AK=... RUSTKODO_SK=...
 rustkodo buckets
-rustkodo download my-bucket photos/ -d ~/Downloads/photos --concurrency 64
+rustkodo download my-bucket photos/ -d ~/Downloads/photos --max-concurrency 512
 rustkodo download my-bucket --keys-file keys.csv -d ~/Downloads/list
 rustkodo tasks                       # 查看任务和 id
 rustkodo resume <id>                 # 中断后继续
