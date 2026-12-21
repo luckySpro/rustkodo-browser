@@ -110,7 +110,10 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     pub fn new(bytes_per_sec: u64) -> Arc<Self> {
-        Arc::new(Self { rate: AtomicU64::new(bytes_per_sec), state: Mutex::new((0.0, Instant::now())) })
+        Arc::new(Self {
+            rate: AtomicU64::new(bytes_per_sec),
+            state: Mutex::new((0.0, Instant::now())),
+        })
     }
 
     pub fn set_rate(&self, bytes_per_sec: u64) {
@@ -171,7 +174,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!h.is_finished());
         drop(p1);
-        tokio::time::timeout(Duration::from_secs(1), h).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(1), h)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test(start_paused = true)]

@@ -53,7 +53,7 @@ export default {
     title: "転送", all: "すべて", downloads: "ダウンロード", uploads: "アップロード", startAll: "すべて開始", pauseAll: "すべて一時停止",
     newFromList: "リストからダウンロード", empty: "転送タスクはまだありません", emptyHint: "「ファイル」でファイルやフォルダを選び、ダウンロードをクリックします。",
     pick: "左のタスクを選ぶと詳細を表示します",
-    status: { created: "待機中", running: "実行中", paused: "一時停止", completed: "完了", error: "エラー", queued: "順番待ち", listing: "一覧取得中" },
+    status: { partial: "一部失敗", created: "待機中", running: "実行中", paused: "一時停止", completed: "完了", error: "エラー", queued: "順番待ち", listing: "一覧取得中" },
     stat: { total: "合計", done: "完了", failed: "失敗", skipped: "スキップ", remain: "残り", remoteDeleted: "リモート削除済み", speed: "速度", fps: "ファイル/秒", eta: "残り時間", concurrency: "同時接続", listed: "一覧取得" },
     act: {
       start: "開始", pause: "一時停止", resume: "再開", sync: "差分同期", verify: "ローカル検証", verifyStrict: "厳密検証（ハッシュ）",

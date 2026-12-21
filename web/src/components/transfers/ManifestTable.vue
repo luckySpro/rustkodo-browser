@@ -8,7 +8,7 @@ import { call, type Item, type ItemState, type Page } from "../../lib/api";
 import { bytes } from "../../lib/format";
 import { errText, toast } from "../../lib/store";
 
-const props = defineProps<{ taskId: string; state: ItemState | null; search: string; live: boolean; retryable?: boolean }>();
+const props = defineProps<{ taskId: string; state: ItemState | null; search: string; live: boolean; retryable?: boolean; version?: string }>();
 const emit = defineEmits<{ total: [n: number] }>();
 const { t } = useI18n();
 
@@ -67,6 +67,8 @@ watch(() => props.search, () => {
   clearTimeout(searchTimer);
   searchTimer = window.setTimeout(reset, 300);
 });
+// 任务状态或计数变化（如完成、重试）时刷新当前屏
+watch(() => props.version, () => ensure(true));
 // 运行中每 2 秒刷新可见区块
 const timer = window.setInterval(() => props.live && ensure(true), 2000);
 onUnmounted(() => clearInterval(timer));

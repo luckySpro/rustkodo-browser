@@ -6,7 +6,7 @@ export default {
     loading: "Loading…", retry: "Retry", copy: "Copy", copied: "Copied", browse: "Browse…", default: "Default",
     restoreDefault: "Restore defaults", test: "Test connection", edit: "Edit", add: "Add", more: "More", none: "None",
     unknown: "Unknown", yes: "Yes", no: "No", apply: "Apply", back: "Back", confirm: "Confirm", open: "Open",
-    items: "{n} items", files: "{n} files", error: "Something went wrong",
+    items: "{n} item(s)", files: "{n} file(s)", error: "Something went wrong",
   },
   setup: {
     title: "Connect your object storage",
@@ -25,7 +25,7 @@ export default {
     name: "Name", size: "Size", type: "Storage class", modified: "Modified",
     upload: "Upload", uploadFiles: "Upload files", uploadFolder: "Upload folder", newFolder: "New folder",
     download: "Download", downloadSel: "Download {n}", empty: "This folder is empty", loadMore: "Load more",
-    loadedMore: "{n} loaded, more available", loaded: "{n} items", selected: "{n} selected",
+    loadedMore: "{n} loaded, more available", loaded: "Total: {n}", selected: "{n} selected",
     rename: "Rename", move: "Move to…", copyTo: "Copy to…", link: "Get link", changeType: "Change storage class",
     restore: "Restore", preview: "Preview", domain: "Download domain", domainAuto: "Automatic (signed S3 endpoint)",
     domainHint: "Private buckets are signed automatically. New tasks use the bucket's default domain.",
@@ -35,7 +35,7 @@ export default {
   },
   storage: { 0: "Standard", 1: "Infrequent", 2: "Archive", 3: "Deep archive", 4: "Archive IR" },
   download: {
-    title: "Download", items: "{n} items will be downloaded", dirNote: "Folders are listed automatically and downloaded while listing.",
+    title: "Download", items: "To download: {n}", dirNote: "Folders are listed automatically and downloaded while listing.",
     dest: "Save to", conflict: "When a local file exists", skipSame: "Skip if same size", always: "Overwrite", never: "Skip",
     advanced: "Advanced", concurrency: "Concurrency", maxConcurrency: "Max concurrency (adaptive)", verify: "Verify hash after download",
     verifyHint: "Checks every file with Qiniu qetag; safer but uses more CPU",
@@ -53,7 +53,7 @@ export default {
     title: "Transfers", all: "All", downloads: "Downloads", uploads: "Uploads", startAll: "Start all", pauseAll: "Pause all",
     newFromList: "Download from list", empty: "No transfers yet", emptyHint: "Select files or folders in Files and click Download.",
     pick: "Select a task on the left to see details",
-    status: { created: "Waiting", running: "Running", paused: "Paused", completed: "Completed", error: "Error", queued: "Queued", listing: "Listing" },
+    status: { partial: "Some failed", created: "Waiting", running: "Running", paused: "Paused", completed: "Completed", error: "Error", queued: "Queued", listing: "Listing" },
     stat: { total: "Total", done: "Done", failed: "Failed", skipped: "Skipped", remain: "Remaining", remoteDeleted: "Deleted remotely", speed: "Speed", fps: "files/s", eta: "ETA", concurrency: "Concurrency", listed: "Listed" },
     act: {
       start: "Start", pause: "Pause", resume: "Resume", sync: "Sync changes", verify: "Verify local", verifyStrict: "Strict verify (hash)",

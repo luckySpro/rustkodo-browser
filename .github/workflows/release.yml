@@ -1,0 +1,173 @@
+name: Release
+
+# 手动发布：填写版本号；勾选 force 时本次版本成为最低支持版本（旧客户端会被强制升级）。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号，例如 0.2.0（不带 v）"
+        required: true
+      force:
+        description: "强制升级：旧版本必须升级到此版本"
+        type: boolean
+        default: false
+      notes:
+        description: "更新说明"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version is new
+        run: |
+          if git ls-remote --tags origin "refs/tags/v${{ inputs.version }}" | grep -q .; then
+            echo "::error::v${{ inputs.version }} 已存在，拒绝覆盖"; exit 1
+          fi
+      - name: Create draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api repos/${{ github.repository }}/releases -X POST \
+            -f tag_name="v${{ inputs.version }}" -f target_commitish="${{ github.sha }}" \
+            -f name="RustKodo Browser v${{ inputs.version }}" -F draft=true \
+            -f body="${{ inputs.notes }}" --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, target: aarch64-apple-darwin, args: "--target aarch64-apple-darwin" }
+          - { os: macos-14, target: x86_64-apple-darwin, args: "--target x86_64-apple-darwin" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, args: "" }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, args: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - name: Set version and updater public key
+        shell: bash
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.version = process.argv[1];
+            if (process.env.PUBKEY) c.plugins.updater.pubkey = process.env.PUBKEY;
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+          ' "${{ inputs.version }}"
+          sed -i.bak -E '0,/^version = ".*"/s//version = "${{ inputs.version }}"/' Cargo.toml && rm Cargo.toml.bak
+          if [ -z "$PUBKEY" ]; then echo "::warning::未设置 vars.TAURI_UPDATER_PUBKEY，本次安装包不具备升级能力"; fi
+      - name: Updater config (only with signing key)
+        id: updcfg
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "args=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT";
+          else echo "::warning::未设置 TAURI_SIGNING_PRIVATE_KEY，不生成升级包"; fi
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: src-tauri
+          tauriScript: npx --prefix ../web tauri
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          args: ${{ matrix.args }} ${{ steps.updcfg.outputs.args }}
+          includeUpdaterJson: ${{ steps.updcfg.outputs.args != '' }}
+
+  cli:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, target: aarch64-apple-darwin, ext: "" }
+          - { os: macos-14, target: x86_64-apple-darwin, ext: "" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: ".exe" }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, ext: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+      - run: cargo build --locked --release -p kodo-cli --target ${{ matrix.target }}
+      - name: Upload CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="rustkodo-${{ inputs.version }}-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/rustkodo${{ matrix.ext }}" "$name"
+          gh release upload "v${{ inputs.version }}" "$name" --repo ${{ github.repository }} --clobber || \
+          curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+            --data-binary @"$name" \
+            "https://uploads.github.com/repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }}/assets?name=$name"
+
+  publish:
+    needs: [prepare, build, cli]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Signed policy.json (minimum version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "::warning::无签名私钥，跳过 policy.json"; exit 0; fi
+          min=$(node -p 'require("./update-policy.json").minimum')
+          if [ "${{ inputs.force }}" = "true" ]; then min="${{ inputs.version }}"; fi
+          node -e '
+            const [v, m, n] = process.argv.slice(1);
+            require("fs").writeFileSync("policy.json", JSON.stringify({ version: v, minimum: m, notes: n, pub_date: new Date().toISOString() }, null, 2));
+          ' "${{ inputs.version }}" "$min" "${{ inputs.notes }}"
+          npx --yes @tauri-apps/cli@2 signer sign policy.json
+          for f in policy.json policy.json.sig; do
+            curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "https://uploads.github.com/repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }}/assets?name=$f"
+          done
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }} -X PATCH -F draft=false -F make_latest=true
+          gh api repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }} --jq '.assets[].name'

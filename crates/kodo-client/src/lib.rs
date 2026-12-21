@@ -134,7 +134,12 @@ impl Client {
             .build()
             .map_err(|e| ClientError::Invalid(e.to_string()))?;
         Ok(Self {
-            inner: Arc::new(Inner { cfg, creds, http, hosts: Mutex::new(HashMap::new()) }),
+            inner: Arc::new(Inner {
+                cfg,
+                creds,
+                http,
+                hosts: Mutex::new(HashMap::new()),
+            }),
         })
     }
 
@@ -247,7 +252,14 @@ impl Client {
             return Ok(self.inner.creds.sign_private_url(&base, deadline));
         }
         let (endpoint, region) = self.s3_endpoint_for(bucket).await?;
-        Ok(s3::presign_get(self, &endpoint, &region, bucket, key, expires_secs))
+        Ok(s3::presign_get(
+            self,
+            &endpoint,
+            &region,
+            bucket,
+            key,
+            expires_secs,
+        ))
     }
 
     /// GET 下载，可带 Range（闭区间）。返回成功的响应体流。
@@ -340,7 +352,11 @@ impl Client {
     // ---- 内部 ----
 
     fn s3_region(&self) -> String {
-        self.inner.cfg.s3_region.clone().unwrap_or_else(|| "us-east-1".into())
+        self.inner
+            .cfg
+            .s3_region
+            .clone()
+            .unwrap_or_else(|| "us-east-1".into())
     }
 
     async fn s3_endpoint_for(&self, bucket: &str) -> Result<(String, String)> {
@@ -356,7 +372,9 @@ impl Client {
             Mode::Kodo => {
                 let h = self.bucket_hosts(bucket).await?;
                 if h.s3.is_empty() {
-                    return Err(ClientError::Invalid("该区域没有 S3 端点，请为桶选择下载域名".into()));
+                    return Err(ClientError::Invalid(
+                        "该区域没有 S3 端点，请为桶选择下载域名".into(),
+                    ));
                 }
                 Ok((h.s3, h.s3_region))
             }
@@ -368,7 +386,10 @@ impl Client {
             return Ok(h.clone());
         }
         let h = kodo::query_hosts(self, bucket).await?;
-        self.inner.hosts.lock().insert(bucket.to_string(), h.clone());
+        self.inner
+            .hosts
+            .lock()
+            .insert(bucket.to_string(), h.clone());
         Ok(h)
     }
 }

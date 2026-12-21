@@ -61,8 +61,16 @@ impl Progress {
                         let ib = (bytes - s.last_bytes) as f64 / dt;
                         let ifs = (files - s.last_files) as f64 / dt;
                         // 指数平滑
-                        s.bps = if s.bps == 0.0 { ib } else { s.bps * 0.6 + ib * 0.4 };
-                        s.fps = if s.fps == 0.0 { ifs } else { s.fps * 0.6 + ifs * 0.4 };
+                        s.bps = if s.bps == 0.0 {
+                            ib
+                        } else {
+                            s.bps * 0.6 + ib * 0.4
+                        };
+                        s.fps = if s.fps == 0.0 {
+                            ifs
+                        } else {
+                            s.fps * 0.6 + ifs * 0.4
+                        };
                         s.last_bytes = bytes;
                         s.last_files = files;
                         s.last_at = Some(now);

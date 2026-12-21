@@ -40,7 +40,11 @@ impl AppState {
     }
 }
 
-fn get_client(profiles: &ProfileStore, cache: &Mutex<HashMap<String, Client>>, id: &str) -> R<Client> {
+fn get_client(
+    profiles: &ProfileStore,
+    cache: &Mutex<HashMap<String, Client>>,
+    id: &str,
+) -> R<Client> {
     if let Some(c) = cache.lock().get(id) {
         return Ok(c.clone());
     }
@@ -52,7 +56,12 @@ fn get_client(profiles: &ProfileStore, cache: &Mutex<HashMap<String, Client>>, i
 }
 
 fn check_bucket(b: &str) -> R<()> {
-    if b.is_empty() || b.len() > 63 || !b.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
+    if b.is_empty()
+        || b.len() > 63
+        || !b
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
         return Err("空间名称不合法".into());
     }
     Ok(())
@@ -80,18 +89,32 @@ fn profiles_list(st: State<'_, AppState>) -> ProfilesView {
 }
 
 #[tauri::command]
-async fn profile_test(profile: Profile, secret: Option<String>, st: State<'_, AppState>) -> R<usize> {
+async fn profile_test(
+    profile: Profile,
+    secret: Option<String>,
+    st: State<'_, AppState>,
+) -> R<usize> {
     let sk = match secret.filter(|s| !s.is_empty()) {
         Some(s) => s,
         None => st.profiles.credentials(&profile.id)?.secret_key,
     };
-    let c = Client::new(profile.client_config(), Credentials::new(profile.access_key.trim(), sk.trim()))
-        .map_err(|e| e.to_string())?;
-    c.list_buckets().await.map(|b| b.len()).map_err(|e| e.to_string())
+    let c = Client::new(
+        profile.client_config(),
+        Credentials::new(profile.access_key.trim(), sk.trim()),
+    )
+    .map_err(|e| e.to_string())?;
+    c.list_buckets()
+        .await
+        .map(|b| b.len())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn profile_save(mut profile: Profile, secret: Option<String>, st: State<'_, AppState>) -> R<Profile> {
+fn profile_save(
+    mut profile: Profile,
+    secret: Option<String>,
+    st: State<'_, AppState>,
+) -> R<Profile> {
     if profile.name.trim().is_empty() {
         profile.name = profile.access_key.chars().take(8).collect();
     }
@@ -102,7 +125,9 @@ fn profile_save(mut profile: Profile, secret: Option<String>, st: State<'_, AppS
         return Err("SecretKey 不能为空".into());
     }
     profile.access_key = profile.access_key.trim().to_string();
-    let saved = st.profiles.upsert(profile, secret.map(|s| s.trim().to_string()))?;
+    let saved = st
+        .profiles
+        .upsert(profile, secret.map(|s| s.trim().to_string()))?;
     st.clients.lock().remove(&saved.id);
     Ok(saved)
 }
@@ -120,7 +145,12 @@ fn profile_activate(id: String, st: State<'_, AppState>) -> R<()> {
 }
 
 #[tauri::command]
-fn profile_set_domain(id: String, bucket: String, domain: Option<String>, st: State<'_, AppState>) -> R<()> {
+fn profile_set_domain(
+    id: String,
+    bucket: String,
+    domain: Option<String>,
+    st: State<'_, AppState>,
+) -> R<()> {
     check_bucket(&bucket)?;
     if let Some(d) = domain.as_deref().filter(|d| !d.is_empty()) {
         if !(d.starts_with("http://") || d.starts_with("https://")) {
@@ -134,39 +164,71 @@ fn profile_set_domain(id: String, bucket: String, domain: Option<String>, st: St
 
 #[tauri::command]
 async fn regions_list(profile: String, st: State<'_, AppState>) -> R<Vec<RegionInfo>> {
-    st.client(&profile)?.list_regions().await.map_err(|e| e.to_string())
+    st.client(&profile)?
+        .list_regions()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn buckets_list(profile: String, st: State<'_, AppState>) -> R<Vec<BucketInfo>> {
-    st.client(&profile)?.list_buckets().await.map_err(|e| e.to_string())
+    st.client(&profile)?
+        .list_buckets()
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn bucket_create(profile: String, name: String, region: String, st: State<'_, AppState>) -> R<()> {
+async fn bucket_create(
+    profile: String,
+    name: String,
+    region: String,
+    st: State<'_, AppState>,
+) -> R<()> {
     check_bucket(&name)?;
-    st.client(&profile)?.create_bucket(&name, &region).await.map_err(|e| e.to_string())
+    st.client(&profile)?
+        .create_bucket(&name, &region)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn bucket_delete(profile: String, name: String, st: State<'_, AppState>) -> R<()> {
     check_bucket(&name)?;
-    st.client(&profile)?.delete_bucket(&name).await.map_err(|e| e.to_string())
+    st.client(&profile)?
+        .delete_bucket(&name)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn bucket_remark(profile: String, name: String, remark: String, st: State<'_, AppState>) -> R<()> {
+async fn bucket_remark(
+    profile: String,
+    name: String,
+    remark: String,
+    st: State<'_, AppState>,
+) -> R<()> {
     check_bucket(&name)?;
     if remark.chars().count() > 100 {
         return Err("备注最多 100 字".into());
     }
-    st.client(&profile)?.update_bucket_remark(&name, &remark).await.map_err(|e| e.to_string())
+    st.client(&profile)?
+        .update_bucket_remark(&name, &remark)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn bucket_domains(profile: String, bucket: String, st: State<'_, AppState>) -> R<Vec<String>> {
+async fn bucket_domains(
+    profile: String,
+    bucket: String,
+    st: State<'_, AppState>,
+) -> R<Vec<String>> {
     check_bucket(&bucket)?;
-    st.client(&profile)?.bucket_domains(&bucket).await.map_err(|e| e.to_string())
+    st.client(&profile)?
+        .bucket_domains(&bucket)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -181,17 +243,36 @@ async fn objects_list(
     check_bucket(&bucket)?;
     check_key(&prefix)?;
     st.client(&profile)?
-        .list(&bucket, &prefix, true, marker.as_deref(), limit.unwrap_or(500).clamp(1, 1000))
+        .list(
+            &bucket,
+            &prefix,
+            true,
+            marker.as_deref(),
+            limit.unwrap_or(500).clamp(1, 1000),
+        )
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn folder_create(profile: String, bucket: String, key: String, st: State<'_, AppState>) -> R<()> {
+async fn folder_create(
+    profile: String,
+    bucket: String,
+    key: String,
+    st: State<'_, AppState>,
+) -> R<()> {
     check_bucket(&bucket)?;
     check_key(&key)?;
-    let key = if key.ends_with('/') { key } else { format!("{key}/") };
-    st.client(&profile)?.put_object(&bucket, &key, Bytes::new(), None).await.map(|_| ()).map_err(|e| e.to_string())
+    let key = if key.ends_with('/') {
+        key
+    } else {
+        format!("{key}/")
+    };
+    st.client(&profile)?
+        .put_object(&bucket, &key, Bytes::new(), None)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -205,18 +286,36 @@ async fn object_url(
 ) -> R<String> {
     check_bucket(&bucket)?;
     check_key(&key)?;
-    let domain = domain.or_else(|| st.profiles.get(&profile).and_then(|p| p.bucket_domains.get(&bucket).cloned()));
+    let domain = domain.or_else(|| {
+        st.profiles
+            .get(&profile)
+            .and_then(|p| p.bucket_domains.get(&bucket).cloned())
+    });
     st.client(&profile)?
-        .download_url(&bucket, &key, domain.as_deref(), expires_secs.unwrap_or(3600).clamp(60, 7 * 24 * 3600))
+        .download_url(
+            &bucket,
+            &key,
+            domain.as_deref(),
+            expires_secs.unwrap_or(3600).clamp(60, 7 * 24 * 3600),
+        )
         .await
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn object_text(profile: String, bucket: String, key: String, st: State<'_, AppState>) -> R<String> {
+async fn object_text(
+    profile: String,
+    bucket: String,
+    key: String,
+    st: State<'_, AppState>,
+) -> R<String> {
     let url = object_url(profile.clone(), bucket, key, None, Some(600), st.clone()).await?;
     let c = st.client(&profile)?;
-    let resp = c.get(&url, Some((0, 256 * 1024 - 1))).await.or(c.get(&url, None).await).map_err(|e| e.to_string())?;
+    let resp = c
+        .get(&url, Some((0, 256 * 1024 - 1)))
+        .await
+        .or(c.get(&url, None).await)
+        .map_err(|e| e.to_string())?;
     let b = resp.bytes().await.map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&b[..b.len().min(256 * 1024)]).into_owned())
 }
@@ -245,9 +344,17 @@ async fn objects_op(
 
 // ---------------- 传输任务 ----------------
 
-fn effective_options(st: &AppState, profile: &str, bucket: &str, mut o: TransferOptions) -> TransferOptions {
+fn effective_options(
+    st: &AppState,
+    profile: &str,
+    bucket: &str,
+    mut o: TransferOptions,
+) -> TransferOptions {
     if o.domain.as_deref().unwrap_or("").is_empty() {
-        o.domain = st.profiles.get(profile).and_then(|p| p.bucket_domains.get(bucket).cloned());
+        o.domain = st
+            .profiles
+            .get(profile)
+            .and_then(|p| p.bucket_domains.get(bucket).cloned());
     }
     o
 }
@@ -263,7 +370,11 @@ fn task_summary(id: String, st: State<'_, AppState>) -> R<TaskSummary> {
 }
 
 #[tauri::command]
-fn task_create_download(mut spec: NewDownload, list_file: Option<String>, st: State<'_, AppState>) -> R<String> {
+fn task_create_download(
+    mut spec: NewDownload,
+    list_file: Option<String>,
+    st: State<'_, AppState>,
+) -> R<String> {
     check_bucket(&spec.bucket)?;
     if spec.dest.trim().is_empty() {
         return Err("请选择保存目录".into());
@@ -271,7 +382,9 @@ fn task_create_download(mut spec: NewDownload, list_file: Option<String>, st: St
     st.profiles.get(&spec.profile_id).ok_or("账号不存在")?;
     spec.options = effective_options(&st, &spec.profile_id, &spec.bucket, spec.options);
     match list_file {
-        Some(f) => st.mgr.create_download_from_list(spec, std::path::Path::new(&f), true),
+        Some(f) => st
+            .mgr
+            .create_download_from_list(spec, std::path::Path::new(&f), true),
         None => st.mgr.create_download(spec, true),
     }
 }
@@ -384,12 +497,16 @@ fn settings_save(settings: Settings, st: State<'_, AppState>) -> R<()> {
     let mut s = settings;
     s.max_running_tasks = s.max_running_tasks.clamp(1, 8);
     s.download.concurrency = s.download.concurrency.clamp(1, 512);
-    s.download.max_concurrency = s.download.max_concurrency.clamp(s.download.concurrency, 512);
+    s.download.max_concurrency = s
+        .download
+        .max_concurrency
+        .clamp(s.download.concurrency, 512);
     s.upload.concurrency = s.upload.concurrency.clamp(1, 256);
     s.upload.max_concurrency = s.upload.max_concurrency.clamp(s.upload.concurrency, 256);
     st.settings_store.save(&s)?;
     st.mgr.set_max_running(s.max_running_tasks);
-    st.mgr.set_speed_limits(s.download_limit_kb * 1024, s.upload_limit_kb * 1024);
+    st.mgr
+        .set_speed_limits(s.download_limit_kb * 1024, s.upload_limit_kb * 1024);
     *st.settings.lock() = s;
     Ok(())
 }
@@ -434,7 +551,11 @@ enum UpdateProgress {
 
 /// 下载、验签、安装后重启。调用前前端须等待所有保存完成（传输任务会先暂停并落库）。
 #[tauri::command]
-async fn update_install(app: tauri::AppHandle, on_event: tauri::ipc::Channel<UpdateProgress>, st: State<'_, AppState>) -> R<()> {
+async fn update_install(
+    app: tauri::AppHandle,
+    on_event: tauri::ipc::Channel<UpdateProgress>,
+    st: State<'_, AppState>,
+) -> R<()> {
     st.mgr.pause_all();
     for t in st.mgr.list() {
         st.mgr.wait_idle(&t.meta.id).await;
@@ -445,7 +566,9 @@ async fn update_install(app: tauri::AppHandle, on_event: tauri::ipc::Channel<Upd
         let mut builder = app.updater_builder();
         if let Ok(base) = std::env::var("RUSTKODO_UPDATE_BASE") {
             if base.starts_with("http") {
-                let url = format!("{base}/latest.json").parse().map_err(|e: url::ParseError| e.to_string())?;
+                let url = format!("{base}/latest.json")
+                    .parse()
+                    .map_err(|e: url::ParseError| e.to_string())?;
                 builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
             }
         }
@@ -481,13 +604,18 @@ fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("RUSTKODO_DATA_DIR") {
         return PathBuf::from(d);
     }
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("RustKodo")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("RustKodo")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUSTKODO_LOG").unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("RUSTKODO_LOG")
+                .unwrap_or_else(|_| "info".into()),
+        )
         .try_init();
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -503,8 +631,15 @@ pub fn run() {
         let clients = clients.clone();
         Arc::new(move |id: &str| get_client(&profiles, &clients, id))
     };
-    let mgr = TaskManager::open(dir.join("tasks"), provider, settings.resume_on_start).expect("无法打开任务目录");
-    mgr.set_speed_limits(settings.download_limit_kb * 1024, settings.upload_limit_kb * 1024);
+    // 在 Tauri 的 tokio 运行时中打开，任务管理器之后用这个运行时派生传输任务
+    let mgr = tauri::async_runtime::block_on(async {
+        TaskManager::open(dir.join("tasks"), provider, settings.resume_on_start)
+    })
+    .expect("无法打开任务目录");
+    mgr.set_speed_limits(
+        settings.download_limit_kb * 1024,
+        settings.upload_limit_kb * 1024,
+    );
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -512,7 +647,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(move |app| {
             #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
             let pubkey = app
                 .config()
                 .plugins

@@ -23,17 +23,25 @@ pub enum ListOutcome {
 }
 
 /// 确保本代列举完成。`roots` 中以 `/` 结尾（或为空）的视为目录，其余视为单个对象。
-pub async fn run_remote_listing(ctx: &RunContext, roots: &[String], list_concurrency: usize) -> ListOutcome {
+pub async fn run_remote_listing(
+    ctx: &RunContext,
+    roots: &[String],
+    list_concurrency: usize,
+) -> ListOutcome {
     let meta = match ctx.manifest.meta() {
         Ok(m) => m,
         Err(e) => return ListOutcome::Failed(e.to_string()),
     };
     if meta.list_done && meta.list_generation > 0 {
-        return ListOutcome::Done { generation: meta.list_generation };
+        return ListOutcome::Done {
+            generation: meta.list_generation,
+        };
     }
     let bucket = meta.bucket.clone();
-    let (dirs, files): (Vec<String>, Vec<String>) =
-        roots.iter().cloned().partition(|r| r.is_empty() || r.ends_with('/'));
+    let (dirs, files): (Vec<String>, Vec<String>) = roots
+        .iter()
+        .cloned()
+        .partition(|r| r.is_empty() || r.ends_with('/'));
 
     let generation = if meta.list_generation == 0 || meta.list_done {
         match ctx.manifest.begin_generation(&dirs) {
@@ -62,7 +70,9 @@ pub async fn run_remote_listing(ctx: &RunContext, roots: &[String], list_concurr
         if let Err(e) = ctx.manifest.upsert(generation, &objs, false) {
             return ListOutcome::Failed(e.to_string());
         }
-        ctx.progress.listed_objects.fetch_add(objs.len() as u64, Ordering::Relaxed);
+        ctx.progress
+            .listed_objects
+            .fetch_add(objs.len() as u64, Ordering::Relaxed);
     }
 
     let concurrency = list_concurrency.clamp(1, 64);
@@ -144,19 +154,24 @@ async fn list_one_page(
     marker: Option<String>,
     generation: i64,
 ) -> Result<(), String> {
-    let page = with_retry(ctx, || ctx.client.list(bucket, prefix, true, marker.as_deref(), PAGE_LIMIT))
-        .await
-        .map_err(|e| format!("列举 {prefix:?} 失败: {e}"))?;
+    let page = with_retry(ctx, || {
+        ctx.client
+            .list(bucket, prefix, true, marker.as_deref(), PAGE_LIMIT)
+    })
+    .await
+    .map_err(|e| format!("列举 {prefix:?} 失败: {e}"))?;
     let n = page.objects.len() as u64;
     let objects: Vec<RemoteObject> = page.objects;
     let subs = page.common_prefixes;
     let next = page.next_marker;
     let m = ctx.manifest.clone();
     let p = prefix.to_string();
-    tokio::task::spawn_blocking(move || m.apply_list_page(generation, &p, &objects, &subs, next.as_deref(), false))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        m.apply_list_page(generation, &p, &objects, &subs, next.as_deref(), false)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
     ctx.progress.list_pages.fetch_add(1, Ordering::Relaxed);
     ctx.progress.listed_objects.fetch_add(n, Ordering::Relaxed);
     Ok(())

@@ -53,7 +53,7 @@ export default {
     title: "傳輸中心", all: "全部", downloads: "下載", uploads: "上傳", startAll: "全部開始", pauseAll: "全部暫停",
     newFromList: "按清單下載", empty: "還沒有傳輸任務", emptyHint: "在“檔案”裡選擇檔案或目錄，點選下載即可建立任務。",
     pick: "選擇左側的任務檢視詳情",
-    status: { created: "等待中", running: "進行中", paused: "已暫停", completed: "已完成", error: "出錯", queued: "排隊中", listing: "列舉中" },
+    status: { partial: "部分失敗", created: "等待中", running: "進行中", paused: "已暫停", completed: "已完成", error: "出錯", queued: "排隊中", listing: "列舉中" },
     stat: { total: "總數", done: "已完成", failed: "失敗", skipped: "跳過", remain: "剩餘", remoteDeleted: "遠端已刪除", speed: "速度", fps: "檔案/秒", eta: "預計剩餘", concurrency: "併發", listed: "已列舉" },
     act: {
       start: "開始", pause: "暫停", resume: "繼續", sync: "增量同步", verify: "校驗本地", verifyStrict: "嚴格校驗（hash）",

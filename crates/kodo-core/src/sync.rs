@@ -62,12 +62,25 @@ mod tests {
     #[test]
     fn decisions() {
         assert_eq!(decide(None, &obj(1, "a")), UpsertAction::Insert);
-        let k = KnownItem { size: 1, etag: "a".into(), state: ItemState::Done };
+        let k = KnownItem {
+            size: 1,
+            etag: "a".into(),
+            state: ItemState::Done,
+        };
         assert_eq!(decide(Some(&k), &obj(1, "a")), UpsertAction::Touch);
         assert_eq!(decide(Some(&k), &obj(2, "a")), UpsertAction::Reset);
         assert_eq!(decide(Some(&k), &obj(1, "b")), UpsertAction::Reset);
-        let d = KnownItem { state: ItemState::RemoteDeleted, ..k.clone() };
-        assert_eq!(decide(Some(&d), &obj(1, "a")), UpsertAction::Revive { changed: false });
-        assert_eq!(decide(Some(&d), &obj(1, "x")), UpsertAction::Revive { changed: true });
+        let d = KnownItem {
+            state: ItemState::RemoteDeleted,
+            ..k.clone()
+        };
+        assert_eq!(
+            decide(Some(&d), &obj(1, "a")),
+            UpsertAction::Revive { changed: false }
+        );
+        assert_eq!(
+            decide(Some(&d), &obj(1, "x")),
+            UpsertAction::Revive { changed: true }
+        );
     }
 }

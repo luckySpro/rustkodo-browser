@@ -54,12 +54,15 @@ pub struct Faults {
     pub max_inflight_downloads: u64,
 }
 
+/// 分片上传会话：(bucket, key, 分片号 → 内容)
+pub type UploadSession = (String, String, BTreeMap<u32, Bytes>);
+
 pub struct MockState {
     pub creds: Credentials,
     pub base_url: RwLock<String>,
     pub buckets: RwLock<HashMap<String, Bucket>>,
     pub faults: RwLock<Faults>,
-    pub uploads: RwLock<HashMap<String, (String, String, BTreeMap<u32, Bytes>)>>,
+    pub uploads: RwLock<HashMap<String, UploadSession>>,
     pub stats: Stats,
     inflight: AtomicU64,
 }
@@ -100,10 +103,13 @@ impl MockState {
     }
 
     pub fn create_bucket(&self, name: &str) {
-        self.buckets.write().entry(name.to_string()).or_insert_with(|| Bucket {
-            region: "z0".into(),
-            ..Default::default()
-        });
+        self.buckets
+            .write()
+            .entry(name.to_string())
+            .or_insert_with(|| Bucket {
+                region: "z0".into(),
+                ..Default::default()
+            });
     }
 
     pub fn put(&self, bucket: &str, key: &str, data: Bytes) {
@@ -136,23 +142,42 @@ impl MockState {
             let hash = qetag::of_bytes(&data);
             bk.objects.insert(
                 key,
-                Obj { size, hash, put_time: now_100ns(), file_type: 0, restored: false, data: None },
+                Obj {
+                    size,
+                    hash,
+                    put_time: now_100ns(),
+                    file_type: 0,
+                    restored: false,
+                    data: None,
+                },
             );
         }
     }
 
     pub fn delete(&self, bucket: &str, key: &str) -> bool {
-        self.buckets.write().get_mut(bucket).map(|b| b.objects.remove(key).is_some()).unwrap_or(false)
+        self.buckets
+            .write()
+            .get_mut(bucket)
+            .map(|b| b.objects.remove(key).is_some())
+            .unwrap_or(false)
     }
 
     pub fn content(&self, bucket: &str, key: &str) -> Option<Bytes> {
         let b = self.buckets.read();
         let o = b.get(bucket)?.objects.get(key)?;
-        Some(o.data.clone().unwrap_or_else(|| generated_content(key, o.size)))
+        Some(
+            o.data
+                .clone()
+                .unwrap_or_else(|| generated_content(key, o.size)),
+        )
     }
 
     pub fn object_count(&self, bucket: &str) -> usize {
-        self.buckets.read().get(bucket).map(|b| b.objects.len()).unwrap_or(0)
+        self.buckets
+            .read()
+            .get(bucket)
+            .map(|b| b.objects.len())
+            .unwrap_or(0)
     }
 
     fn base(&self) -> String {
@@ -163,7 +188,10 @@ impl MockState {
         let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) else {
             return false;
         };
-        let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let host = headers
+            .get("host")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
         let url = match url::Url::parse(&format!("http://{host}{uri}")) {
             Ok(u) => u,
             Err(_) => return false,
@@ -184,12 +212,19 @@ fn now_100ns() -> i64 {
 type S = Arc<MockState>;
 
 fn err(status: u16, msg: &str) -> Response {
-    (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(json!({ "error": msg })))
+    (
+        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        Json(json!({ "error": msg })),
+    )
         .into_response()
 }
 
 fn decode_entry(e: &str) -> Option<(String, String)> {
-    let raw = URL_SAFE.decode(e).ok().or_else(|| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(e).ok())?;
+    let raw = URL_SAFE.decode(e).ok().or_else(|| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(e)
+            .ok()
+    })?;
     let s = String::from_utf8(raw).ok()?;
     let (b, k) = s.split_once(':')?;
     Some((b.to_string(), k.to_string()))
@@ -217,7 +252,13 @@ async fn v4_query(State(s): State<S>) -> Response {
 }
 
 /// 管理接口统一入口：校验签名后分发。
-async fn manage(State(s): State<S>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+async fn manage(
+    State(s): State<S>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     latency(&s).await;
     if !s.check_auth(&method, &uri, &headers, &body) {
         return err(401, "bad token");
@@ -225,7 +266,11 @@ async fn manage(State(s): State<S>, method: Method, uri: Uri, headers: HeaderMap
     let path = uri.path().to_string();
     let query: HashMap<String, String> = uri
         .query()
-        .map(|q| url::form_urlencoded::parse(q.as_bytes()).into_owned().collect())
+        .map(|q| {
+            url::form_urlencoded::parse(q.as_bytes())
+                .into_owned()
+                .collect()
+        })
         .unwrap_or_default();
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method.as_str(), parts.as_slice()) {
@@ -248,7 +293,13 @@ async fn manage(State(s): State<S>, method: Method, uri: Uri, headers: HeaderMap
             if b.contains_key(*name) {
                 return err(614, "the bucket already exists");
             }
-            b.insert(name.to_string(), Bucket { region: region.to_string(), ..Default::default() });
+            b.insert(
+                name.to_string(),
+                Bucket {
+                    region: region.to_string(),
+                    ..Default::default()
+                },
+            );
             Json(json!({})).into_response()
         }
         ("POST", ["drop", name]) => {
@@ -264,7 +315,9 @@ async fn manage(State(s): State<S>, method: Method, uri: Uri, headers: HeaderMap
         }
         ("POST", ["list"]) => list(&s, &query),
         ("GET", ["stat", entry]) => {
-            let Some((b, k)) = decode_entry(entry) else { return err(400, "bad entry") };
+            let Some((b, k)) = decode_entry(entry) else {
+                return err(400, "bad entry");
+            };
             let bs = s.buckets.read();
             match bs.get(&b).and_then(|bk| bk.objects.get(&k)) {
                 Some(o) => Json(json!({"fsize": o.size, "hash": o.hash, "putTime": o.put_time, "type": o.file_type, "mimeType": "application/octet-stream"})).into_response(),
@@ -281,14 +334,22 @@ async fn manage(State(s): State<S>, method: Method, uri: Uri, headers: HeaderMap
                 .map(|op| {
                     let ps: Vec<&str> = op.trim_start_matches('/').split('/').collect();
                     let (code, e) = rs_op(&s, &ps);
-                    if code == 200 { json!({"code": 200}) } else { json!({"code": code, "data": {"error": e}}) }
+                    if code == 200 {
+                        json!({"code": 200})
+                    } else {
+                        json!({"code": code, "data": {"error": e}})
+                    }
                 })
                 .collect();
             Json(Value::Array(results)).into_response()
         }
         (_, ps) => {
             let (code, e) = rs_op(&s, ps);
-            if code == 200 { Json(json!({})).into_response() } else { err(code, &e) }
+            if code == 200 {
+                Json(json!({})).into_response()
+            } else {
+                err(code, &e)
+            }
         }
     }
 }
@@ -297,7 +358,9 @@ fn rs_op(s: &S, ps: &[&str]) -> (u16, String) {
     let mut bs = s.buckets.write();
     match ps {
         ["delete", e] => {
-            let Some((b, k)) = decode_entry(e) else { return (400, "bad entry".into()) };
+            let Some((b, k)) = decode_entry(e) else {
+                return (400, "bad entry".into());
+            };
             match bs.get_mut(&b).and_then(|bk| bk.objects.remove(&k)) {
                 Some(_) => (200, String::new()),
                 None => (612, "no such file or directory".into()),
@@ -310,8 +373,20 @@ fn rs_op(s: &S, ps: &[&str]) -> (u16, String) {
             let Some(obj) = bs.get(&fb).and_then(|b| b.objects.get(&fk)).cloned() else {
                 return (612, "no such file or directory".into());
             };
-            let obj = Obj { data: Some(obj.data.clone().unwrap_or_else(|| generated_content(&fk, obj.size))), ..obj };
-            if *force != "true" && bs.get(&tb).map(|b| b.objects.contains_key(&tk)).unwrap_or(false) {
+            let obj = Obj {
+                data: Some(
+                    obj.data
+                        .clone()
+                        .unwrap_or_else(|| generated_content(&fk, obj.size)),
+                ),
+                ..obj
+            };
+            if *force != "true"
+                && bs
+                    .get(&tb)
+                    .map(|b| b.objects.contains_key(&tk))
+                    .unwrap_or(false)
+            {
                 return (614, "file exists".into());
             }
             if *op == "move" {
@@ -321,7 +396,9 @@ fn rs_op(s: &S, ps: &[&str]) -> (u16, String) {
             (200, String::new())
         }
         ["chtype", e, "type", t] => {
-            let Some((b, k)) = decode_entry(e) else { return (400, "bad entry".into()) };
+            let Some((b, k)) = decode_entry(e) else {
+                return (400, "bad entry".into());
+            };
             match bs.get_mut(&b).and_then(|bk| bk.objects.get_mut(&k)) {
                 Some(o) => {
                     o.file_type = t.parse().unwrap_or(0);
@@ -331,7 +408,9 @@ fn rs_op(s: &S, ps: &[&str]) -> (u16, String) {
             }
         }
         ["restoreAr", e, "freezeAfterDays", _] => {
-            let Some((b, k)) = decode_entry(e) else { return (400, "bad entry".into()) };
+            let Some((b, k)) = decode_entry(e) else {
+                return (400, "bad entry".into());
+            };
             match bs.get_mut(&b).and_then(|bk| bk.objects.get_mut(&k)) {
                 Some(o) => {
                     o.restored = true;
@@ -351,11 +430,17 @@ fn list(s: &S, q: &HashMap<String, String>) -> Response {
     }
     let bucket = q.get("bucket").cloned().unwrap_or_default();
     let prefix = q.get("prefix").cloned().unwrap_or_default();
-    let limit: usize = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(1000).clamp(1, 1000);
+    let limit: usize = q
+        .get("limit")
+        .and_then(|l| l.parse().ok())
+        .unwrap_or(1000)
+        .clamp(1, 1000);
     let delimiter = q.get("delimiter").map(|d| d == "/").unwrap_or(false);
     let marker = q.get("marker").cloned().unwrap_or_default();
     let bs = s.buckets.read();
-    let Some(bk) = bs.get(&bucket) else { return err(631, "no such bucket") };
+    let Some(bk) = bs.get(&bucket) else {
+        return err(631, "no such bucket");
+    };
     let mut items = Vec::new();
     let mut prefixes: Vec<String> = Vec::new();
     let mut cursor: Bound<String> = if marker.is_empty() {
@@ -368,7 +453,9 @@ fn list(s: &S, q: &HashMap<String, String>) -> Response {
     'outer: loop {
         let mut range = bk.objects.range((cursor.clone(), Bound::Unbounded));
         loop {
-            let Some((k, o)) = range.next() else { break 'outer };
+            let Some((k, o)) = range.next() else {
+                break 'outer;
+            };
             if !k.starts_with(&prefix) {
                 break 'outer;
             }
@@ -411,8 +498,13 @@ async fn download(
     let faults = s.faults.read().clone();
     // 签名校验：token 之前的部分
     let raw = raw.unwrap_or_default();
-    let Some((e_part, token)) = raw.split_once("&token=") else { return err(401, "token required") };
-    let host = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let Some((e_part, token)) = raw.split_once("&token=") else {
+        return err(401, "token required");
+    };
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     let encoded_key = kodo_client::sigv4::encode_path(&key);
     let signed = format!("http://{host}/dl/{bucket}/{encoded_key}?{e_part}");
     if !s.creds.verify_private_url(&signed, token) {
@@ -440,7 +532,13 @@ async fn download(
         let Some(o) = bs.get(&bucket).and_then(|b| b.objects.get(&key)) else {
             return err(404, "file not found");
         };
-        (o.data.clone().unwrap_or_else(|| generated_content(&key, o.size)), o.file_type, o.restored)
+        (
+            o.data
+                .clone()
+                .unwrap_or_else(|| generated_content(&key, o.size)),
+            o.file_type,
+            o.restored,
+        )
     };
     if (file_type == 2 || file_type == 3) && !restored {
         return err(400, "archive file is not restored");
@@ -451,15 +549,24 @@ async fn download(
             let r = r.trim_start_matches("bytes=");
             let (a, b) = r.split_once('-').unwrap_or((r, ""));
             let a: u64 = a.parse().unwrap_or(0);
-            let b: u64 = b.parse().unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1));
+            let b: u64 = b
+                .parse()
+                .unwrap_or(total.saturating_sub(1))
+                .min(total.saturating_sub(1));
             if a > b || a >= total {
                 return err(416, "range not satisfiable");
             }
-            (StatusCode::PARTIAL_CONTENT, data.slice(a as usize..=b as usize), Some(format!("bytes {a}-{b}/{total}")))
+            (
+                StatusCode::PARTIAL_CONTENT,
+                data.slice(a as usize..=b as usize),
+                Some(format!("bytes {a}-{b}/{total}")),
+            )
         }
         None => (StatusCode::OK, data, None),
     };
-    s.stats.download_bytes.fetch_add(body.len() as u64, Ordering::Relaxed);
+    s.stats
+        .download_bytes
+        .fetch_add(body.len() as u64, Ordering::Relaxed);
     let truncate = rand::rng().random::<f64>() < faults.truncate_rate && body.len() > 16;
     let len = body.len();
     let stream_body = if truncate {
@@ -485,7 +592,11 @@ async fn download(
 }
 
 fn check_uptoken(s: &S, headers: &HeaderMap) -> Option<kodo_client::auth::PutPolicy> {
-    let t = headers.get("authorization")?.to_str().ok()?.strip_prefix("UpToken ")?;
+    let t = headers
+        .get("authorization")?
+        .to_str()
+        .ok()?
+        .strip_prefix("UpToken ")?;
     s.creds.verify_upload_token(t)
 }
 
@@ -501,7 +612,9 @@ async fn form_upload(State(s): State<S>, mut mp: Multipart) -> Response {
             _ => {}
         }
     }
-    let Some(policy) = s.creds.verify_upload_token(&token) else { return err(401, "bad token") };
+    let Some(policy) = s.creds.verify_upload_token(&token) else {
+        return err(401, "bad token");
+    };
     let bucket = policy.scope.split(':').next().unwrap_or("").to_string();
     let hash = qetag::of_bytes(&data);
     s.put_typed(&bucket, &key, data, policy.file_type.unwrap_or(0));
@@ -516,7 +629,9 @@ async fn mp_router(
     body: Bytes,
 ) -> Response {
     latency(&s).await;
-    let Some(policy) = check_uptoken(&s, &headers) else { return err(401, "bad token") };
+    let Some(policy) = check_uptoken(&s, &headers) else {
+        return err(401, "bad token");
+    };
     let bucket = policy.scope.split(':').next().unwrap_or("").to_string();
     // rest: {bucket}/objects/{b64key}/uploads[/{id}[/{n}]]
     let ps: Vec<&str> = rest.split('/').collect();
@@ -528,7 +643,9 @@ async fn mp_router(
     match (method.as_str(), &ps[3..]) {
         ("POST", ["uploads"]) => {
             let id = format!("up{}", rand::rng().random::<u64>());
-            s.uploads.write().insert(id.clone(), (bucket, key, BTreeMap::new()));
+            s.uploads
+                .write()
+                .insert(id.clone(), (bucket, key, BTreeMap::new()));
             Json(json!({"uploadId": id, "expireAt": 0})).into_response()
         }
         ("PUT", ["uploads", id, n]) => {
@@ -544,7 +661,9 @@ async fn mp_router(
             }
         }
         ("POST", ["uploads", id]) => {
-            let Some((b, k, parts)) = s.uploads.write().remove(*id) else { return err(612, "no such upload") };
+            let Some((b, k, parts)) = s.uploads.write().remove(*id) else {
+                return err(612, "no such upload");
+            };
             let req: Value = serde_json::from_slice(&body).unwrap_or_default();
             let mut all = Vec::new();
             for p in req["parts"].as_array().cloned().unwrap_or_default() {
@@ -620,7 +739,11 @@ impl MockServer {
         let handle = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        Ok(Self { state, base_url, handle })
+        Ok(Self {
+            state,
+            base_url,
+            handle,
+        })
     }
 
     pub fn domain(&self, bucket: &str) -> String {

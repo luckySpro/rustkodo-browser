@@ -26,7 +26,11 @@ fn split_endpoint(endpoint: &str) -> (String, String) {
 fn target(endpoint: &str, path_style: bool, bucket: &str, key: &str) -> Target {
     let (scheme, host) = split_endpoint(endpoint);
     if bucket.is_empty() {
-        return Target { scheme_host: format!("{scheme}://{host}"), host, path: "/".into() };
+        return Target {
+            scheme_host: format!("{scheme}://{host}"),
+            host,
+            path: "/".into(),
+        };
     }
     if path_style {
         Target {
@@ -36,7 +40,11 @@ fn target(endpoint: &str, path_style: bool, bucket: &str, key: &str) -> Target {
         }
     } else {
         let vh = format!("{bucket}.{host}");
-        Target { scheme_host: format!("{scheme}://{vh}"), host: vh, path: format!("/{key}") }
+        Target {
+            scheme_host: format!("{scheme}://{vh}"),
+            host: vh,
+            path: format!("/{key}"),
+        }
     }
 }
 
@@ -51,8 +59,20 @@ pub fn presign_get(
     let path_style = c.config().s3_path_style && c.mode() == crate::Mode::S3;
     let t = target(endpoint, path_style, bucket, key);
     let creds = c.credentials();
-    SigV4 { access_key: &creds.access_key, secret_key: &creds.secret_key, region, service: "s3" }
-        .presign("GET", &t.scheme_host, &t.host, &t.path, expires.min(7 * 24 * 3600), crate::now())
+    SigV4 {
+        access_key: &creds.access_key,
+        secret_key: &creds.secret_key,
+        region,
+        service: "s3",
+    }
+    .presign(
+        "GET",
+        &t.scheme_host,
+        &t.host,
+        &t.path,
+        expires.min(7 * 24 * 3600),
+        crate::now(),
+    )
 }
 
 struct Req<'a> {
@@ -71,9 +91,17 @@ async fn send(c: &Client, r: Req<'_>) -> Result<reqwest::Response> {
         .s3_endpoint
         .clone()
         .ok_or_else(|| ClientError::Invalid("未配置 S3 端点".into()))?;
-    let region = c.config().s3_region.clone().unwrap_or_else(|| "us-east-1".into());
+    let region = c
+        .config()
+        .s3_region
+        .clone()
+        .unwrap_or_else(|| "us-east-1".into());
     let t = target(&endpoint, c.config().s3_path_style, r.bucket, r.key);
-    let payload = if r.sign_body { sha256_hex(&r.body) } else { UNSIGNED.to_string() };
+    let payload = if r.sign_body {
+        sha256_hex(&r.body)
+    } else {
+        UNSIGNED.to_string()
+    };
     let creds = c.credentials();
     let signed = SigV4 {
         access_key: &creds.access_key,
@@ -81,7 +109,15 @@ async fn send(c: &Client, r: Req<'_>) -> Result<reqwest::Response> {
         region: &region,
         service: "s3",
     }
-    .sign(r.method.as_str(), &t.host, &t.path, &r.query, &r.headers, &payload, crate::now());
+    .sign(
+        r.method.as_str(),
+        &t.host,
+        &t.path,
+        &r.query,
+        &r.headers,
+        &payload,
+        crate::now(),
+    );
     let mut url = format!("{}{}", t.scheme_host, crate::sigv4::encode_path(&t.path));
     if !r.query.is_empty() {
         let q: Vec<String> = r
@@ -118,7 +154,15 @@ async fn send(c: &Client, r: Req<'_>) -> Result<reqwest::Response> {
 }
 
 fn req<'a>(method: Method, bucket: &'a str, key: &'a str) -> Req<'a> {
-    Req { method, bucket, key, query: vec![], headers: vec![], body: Bytes::new(), sign_body: true }
+    Req {
+        method,
+        bucket,
+        key,
+        query: vec![],
+        headers: vec![],
+        body: Bytes::new(),
+        sign_body: true,
+    }
 }
 
 fn xml<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T> {
@@ -178,7 +222,8 @@ pub async fn list(
     let mut r = req(Method::GET, bucket, "");
     r.query.push(("list-type".into(), "2".into()));
     r.query.push(("prefix".into(), prefix.into()));
-    r.query.push(("max-keys".into(), limit.clamp(1, 1000).to_string()));
+    r.query
+        .push(("max-keys".into(), limit.clamp(1, 1000).to_string()));
     if delimiter {
         r.query.push(("delimiter".into(), "/".into()));
     }
@@ -254,14 +299,22 @@ fn storage_class_from_s3(s: &str) -> u8 {
 pub async fn head(c: &Client, bucket: &str, key: &str) -> Result<RemoteObject> {
     let resp = send(c, req(Method::HEAD, bucket, key)).await?;
     let h = resp.headers();
-    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let get = |k: &str| {
+        h.get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
     Ok(RemoteObject {
         key: key.to_string(),
         size: get("content-length").parse().unwrap_or(0),
         etag: get("etag").trim_matches('"').to_string(),
-        mtime_ms: time::OffsetDateTime::parse(&get("last-modified"), &time::format_description::well_known::Rfc2822)
-            .map(|t| t.unix_timestamp() * 1000)
-            .unwrap_or(0),
+        mtime_ms: time::OffsetDateTime::parse(
+            &get("last-modified"),
+            &time::format_description::well_known::Rfc2822,
+        )
+        .map(|t| t.unix_timestamp() * 1000)
+        .unwrap_or(0),
         mime: Some(get("content-type")).filter(|s| !s.is_empty()),
         storage_class: storage_class_from_s3(&get("x-amz-storage-class")),
     })
@@ -340,7 +393,9 @@ pub async fn mp_complete(
         #[serde(rename = "ETag", default)]
         etag: String,
     }
-    Ok(xml::<R>(&text).map(|r| r.etag.trim_matches('"').to_string()).unwrap_or_default())
+    Ok(xml::<R>(&text)
+        .map(|r| r.etag.trim_matches('"').to_string())
+        .unwrap_or_default())
 }
 
 pub async fn mp_abort(c: &Client, bucket: &str, key: &str, upload_id: &str) -> Result<()> {

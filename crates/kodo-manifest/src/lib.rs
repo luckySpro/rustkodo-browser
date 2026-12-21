@@ -102,16 +102,35 @@ pub struct ErrorGroup {
 /// 批量写入的条目结果。
 #[derive(Debug, Clone)]
 pub enum Outcome {
-    Done { id: i64, bytes: u64, local_rel_path: Option<String> },
-    Skipped { id: i64, reason: &'static str },
-    Failed { id: i64, code: String, message: String, retry: bool },
-    NeedRestore { id: i64 },
+    Done {
+        id: i64,
+        bytes: u64,
+        local_rel_path: Option<String>,
+    },
+    Skipped {
+        id: i64,
+        reason: &'static str,
+    },
+    Failed {
+        id: i64,
+        code: String,
+        message: String,
+        retry: bool,
+    },
+    NeedRestore {
+        id: i64,
+    },
     /// 放回 pending（暂停、取消时）。
-    Requeue { id: i64 },
+    Requeue {
+        id: i64,
+    },
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 const SCHEMA: &str = r#"
@@ -211,7 +230,10 @@ impl Manifest {
     /// 打开已有清单库，并把崩溃时残留的 running 条目放回 pending。
     pub fn open(path: &Path) -> Result<Self> {
         if !path.exists() {
-            return Err(ManifestError::Invalid(format!("清单不存在: {}", path.display())));
+            return Err(ManifestError::Invalid(format!(
+                "清单不存在: {}",
+                path.display()
+            )));
         }
         let m = Self::open_inner(path)?;
         m.recover_running()?;
@@ -222,7 +244,9 @@ impl Manifest {
         let w = Connection::open(path)?;
         configure(&w)?;
         let version: Option<String> = w
-            .query_row("SELECT v FROM meta WHERE k='schema_version'", [], |r| r.get(0))
+            .query_row("SELECT v FROM meta WHERE k='schema_version'", [], |r| {
+                r.get(0)
+            })
             .optional()
             .unwrap_or(None);
         if let Some(v) = version.as_deref().and_then(|v| v.parse::<i64>().ok()) {
@@ -294,9 +318,12 @@ impl Manifest {
     /// 未完成的前缀游标。
     pub fn open_cursors(&self) -> Result<Vec<(String, Option<String>)>> {
         let c = self.reader.lock();
-        let mut st = c.prepare("SELECT prefix, marker FROM list_cursor WHERE done = 0 ORDER BY prefix")?;
+        let mut st =
+            c.prepare("SELECT prefix, marker FROM list_cursor WHERE done = 0 ORDER BY prefix")?;
         let rows = st
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -329,7 +356,12 @@ impl Manifest {
     }
 
     /// 直接写入对象（导入清单、上传遍历）。
-    pub fn upsert(&self, generation: i64, objects: &[RemoteObject], compare_mtime: bool) -> Result<()> {
+    pub fn upsert(
+        &self,
+        generation: i64,
+        objects: &[RemoteObject],
+        compare_mtime: bool,
+    ) -> Result<()> {
         let mut c = self.writer.lock();
         let tx = c.transaction()?;
         upsert_objects(&tx, generation, objects, compare_mtime)?;
@@ -382,12 +414,16 @@ impl Manifest {
                  FROM item WHERE state = 0 AND size >= ?1 AND size < ?2 ORDER BY id LIMIT ?3",
             )?;
             let rows = st
-                .query_map(params![min_size as i64, clamp_i64(max_size), limit as i64], row_to_item)?
+                .query_map(
+                    params![min_size as i64, clamp_i64(max_size), limit as i64],
+                    row_to_item,
+                )?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             rows
         };
         {
-            let mut up = tx.prepare_cached("UPDATE item SET state = 1, updated_at = ?2 WHERE id = ?1")?;
+            let mut up =
+                tx.prepare_cached("UPDATE item SET state = 1, updated_at = ?2 WHERE id = ?1")?;
             let now = now_ms();
             for it in &items {
                 up.execute(params![it.id, now])?;
@@ -413,14 +449,20 @@ impl Manifest {
         let now = now_ms();
         for o in outcomes {
             match o {
-                Outcome::Done { id, bytes, local_rel_path } => {
+                Outcome::Done {
+                    id,
+                    bytes,
+                    local_rel_path,
+                } => {
                     tx.prepare_cached(
                         "UPDATE item SET state = 2, bytes_done = ?2, error_code = NULL, error_message = NULL,
                          local_rel_path = COALESCE(?3, local_rel_path), updated_at = ?4 WHERE id = ?1",
                     )?
                     .execute(params![id, *bytes as i64, local_rel_path, now])?;
-                    tx.prepare_cached("DELETE FROM part WHERE item_id = ?1")?.execute(params![id])?;
-                    tx.prepare_cached("DELETE FROM upload_session WHERE item_id = ?1")?.execute(params![id])?;
+                    tx.prepare_cached("DELETE FROM part WHERE item_id = ?1")?
+                        .execute(params![id])?;
+                    tx.prepare_cached("DELETE FROM upload_session WHERE item_id = ?1")?
+                        .execute(params![id])?;
                 }
                 Outcome::Skipped { id, reason } => {
                     tx.prepare_cached(
@@ -428,7 +470,12 @@ impl Manifest {
                     )?
                     .execute(params![id, reason, now])?;
                 }
-                Outcome::Failed { id, code, message, retry } => {
+                Outcome::Failed {
+                    id,
+                    code,
+                    message,
+                    retry,
+                } => {
                     // 可重试且未超过次数：回到 pending；否则 failed
                     tx.prepare_cached(
                         "UPDATE item SET attempts = attempts + 1, error_code = ?2, error_message = ?3,
@@ -444,8 +491,10 @@ impl Manifest {
                     .execute(params![id, now])?;
                 }
                 Outcome::Requeue { id } => {
-                    tx.prepare_cached("UPDATE item SET state = 0, updated_at = ?2 WHERE id = ?1 AND state = 1")?
-                        .execute(params![id, now])?;
+                    tx.prepare_cached(
+                        "UPDATE item SET state = 0, updated_at = ?2 WHERE id = ?1 AND state = 1",
+                    )?
+                    .execute(params![id, now])?;
                 }
             }
         }
@@ -517,14 +566,23 @@ impl Manifest {
 
     pub fn done_parts(&self, item_id: i64) -> Result<Vec<(u32, Option<String>)>> {
         let c = self.reader.lock();
-        let mut st = c.prepare_cached("SELECT idx, etag FROM part WHERE item_id = ?1 ORDER BY idx")?;
+        let mut st =
+            c.prepare_cached("SELECT idx, etag FROM part WHERE item_id = ?1 ORDER BY idx")?;
         let rows = st
-            .query_map(params![item_id], |r| Ok((r.get::<_, i64>(0)? as u32, r.get(1)?)))?
+            .query_map(params![item_id], |r| {
+                Ok((r.get::<_, i64>(0)? as u32, r.get(1)?))
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    pub fn mark_part(&self, item_id: i64, idx: u32, etag: Option<&str>, bytes_done: u64) -> Result<()> {
+    pub fn mark_part(
+        &self,
+        item_id: i64,
+        idx: u32,
+        etag: Option<&str>,
+        bytes_done: u64,
+    ) -> Result<()> {
         let mut c = self.writer.lock();
         let tx = c.transaction()?;
         tx.prepare_cached("INSERT OR REPLACE INTO part(item_id, idx, etag) VALUES (?1, ?2, ?3)")?
@@ -538,7 +596,10 @@ impl Manifest {
     pub fn clear_parts(&self, item_id: i64) -> Result<()> {
         let c = self.writer.lock();
         c.execute("DELETE FROM part WHERE item_id = ?1", params![item_id])?;
-        c.execute("DELETE FROM upload_session WHERE item_id = ?1", params![item_id])?;
+        c.execute(
+            "DELETE FROM upload_session WHERE item_id = ?1",
+            params![item_id],
+        )?;
         Ok(())
     }
 
@@ -567,7 +628,13 @@ impl Manifest {
         let c = self.reader.lock();
         let mut st = c.prepare_cached("SELECT state, n, bytes FROM counter")?;
         let mut out = StateCounts::default();
-        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
         for row in rows {
             let (s, n, b) = row?;
             if let Some(state) = ItemState::from_i64(s) {
@@ -594,13 +661,28 @@ impl Manifest {
             where_.push("instr(key, ?) > 0".to_string());
             args.push(s.clone().into());
         }
-        let w = if where_.is_empty() { String::new() } else { format!("WHERE {}", where_.join(" AND ")) };
-        let total: i64 = if q.search.as_ref().is_some_and(|s| !s.is_empty()) {
-            c.query_row(&format!("SELECT COUNT(*) FROM item {w}"), rusqlite::params_from_iter(args.iter()), |r| r.get(0))?
-        } else if let Some(s) = q.state {
-            c.query_row("SELECT n FROM counter WHERE state = ?1", params![s.as_i64()], |r| r.get(0))?
+        let w = if where_.is_empty() {
+            String::new()
         } else {
-            c.query_row("SELECT SUM(n) FROM counter", [], |r| r.get::<_, Option<i64>>(0))?.unwrap_or(0)
+            format!("WHERE {}", where_.join(" AND "))
+        };
+        let total: i64 = if q.search.as_ref().is_some_and(|s| !s.is_empty()) {
+            c.query_row(
+                &format!("SELECT COUNT(*) FROM item {w}"),
+                rusqlite::params_from_iter(args.iter()),
+                |r| r.get(0),
+            )?
+        } else if let Some(s) = q.state {
+            c.query_row(
+                "SELECT n FROM counter WHERE state = ?1",
+                params![s.as_i64()],
+                |r| r.get(0),
+            )?
+        } else {
+            c.query_row("SELECT SUM(n) FROM counter", [], |r| {
+                r.get::<_, Option<i64>>(0)
+            })?
+            .unwrap_or(0)
         };
         let sql = format!(
             "SELECT id, key, size, etag, mtime, storage_class, state, attempts, error_code, error_message,
@@ -611,7 +693,10 @@ impl Manifest {
         let items = st
             .query_map(rusqlite::params_from_iter(args.iter()), row_to_item)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(Page { items, total: total.max(0) as u64 })
+        Ok(Page {
+            items,
+            total: total.max(0) as u64,
+        })
     }
 
     /// 失败原因聚合。
@@ -623,7 +708,11 @@ impl Manifest {
         )?;
         let rows = st
             .query_map([], |r| {
-                Ok(ErrorGroup { code: r.get(0)?, count: r.get::<_, i64>(1)? as u64, sample: r.get(2)? })
+                Ok(ErrorGroup {
+                    code: r.get(0)?,
+                    count: r.get::<_, i64>(1)? as u64,
+                    sample: r.get(2)?,
+                })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
@@ -674,7 +763,15 @@ impl Manifest {
     /// 导出 CSV：key,size,etag,state,local_path,error。
     pub fn export_csv(&self, out: &Path, state: Option<ItemState>) -> Result<u64> {
         let mut w = csv::Writer::from_path(out)?;
-        w.write_record(["key", "size", "etag", "mtime_ms", "state", "local_path", "error"])?;
+        w.write_record([
+            "key",
+            "size",
+            "etag",
+            "mtime_ms",
+            "state",
+            "local_path",
+            "error",
+        ])?;
         let mut n = 0u64;
         let mut err: Option<csv::Error> = None;
         self.for_each(state, |it| {
@@ -710,7 +807,10 @@ impl Manifest {
         let text = std::fs::read_to_string(path)?;
         let mut out = Vec::new();
         let mut lines = text.lines().peekable();
-        let is_csv_header = lines.peek().map(|l| l.trim_start_matches('\u{feff}').starts_with("key,")).unwrap_or(false);
+        let is_csv_header = lines
+            .peek()
+            .map(|l| l.trim_start_matches('\u{feff}').starts_with("key,"))
+            .unwrap_or(false);
         if is_csv_header {
             let mut rdr = csv::Reader::from_reader(text.trim_start_matches('\u{feff}').as_bytes());
             let headers = rdr.headers()?.clone();
@@ -724,7 +824,10 @@ impl Manifest {
                 }
                 out.push(RemoteObject {
                     key,
-                    size: si.and_then(|i| rec.get(i)).and_then(|s| s.parse().ok()).unwrap_or(0),
+                    size: si
+                        .and_then(|i| rec.get(i))
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0),
                     etag: ei.and_then(|i| rec.get(i)).unwrap_or("").to_string(),
                     mtime_ms: 0,
                     mime: None,
@@ -762,7 +865,12 @@ fn clamp_i64(v: u64) -> i64 {
     v.min(i64::MAX as u64) as i64
 }
 
-fn upsert_objects(tx: &Transaction<'_>, generation: i64, objects: &[RemoteObject], compare_mtime: bool) -> Result<()> {
+fn upsert_objects(
+    tx: &Transaction<'_>,
+    generation: i64,
+    objects: &[RemoteObject],
+    compare_mtime: bool,
+) -> Result<()> {
     upsert_objects_inner(tx, generation, objects, compare_mtime, false)
 }
 
@@ -802,7 +910,15 @@ fn upsert_objects_inner(
         if o.key.ends_with('/') && !keep_dir_markers {
             continue; // 下载时忽略目录占位对象
         }
-        st.execute(params![o.key, o.size as i64, o.etag, o.mtime_ms, o.storage_class as i64, generation, now])?;
+        st.execute(params![
+            o.key,
+            o.size as i64,
+            o.etag,
+            o.mtime_ms,
+            o.storage_class as i64,
+            generation,
+            now
+        ])?;
     }
     // 内容变化的条目 bytes_done 归零；引擎领取到 bytes_done = 0 的条目时会清空旧分片记录。
     Ok(())

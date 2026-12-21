@@ -33,7 +33,10 @@ pub fn encode_entry(bucket: &str, key: &str) -> String {
 
 impl Credentials {
     pub fn new(ak: impl Into<String>, sk: impl Into<String>) -> Self {
-        Self { access_key: ak.into(), secret_key: sk.into() }
+        Self {
+            access_key: ak.into(),
+            secret_key: sk.into(),
+        }
     }
 
     fn hmac(&self, data: &[u8]) -> String {
@@ -105,7 +108,11 @@ impl Credentials {
 
     /// 校验私有下载链接（mock 服务使用）。
     pub fn verify_private_url(&self, url_without_token: &str, token: &str) -> bool {
-        let expect = format!("{}:{}", self.access_key, self.hmac(url_without_token.as_bytes()));
+        let expect = format!(
+            "{}:{}",
+            self.access_key,
+            self.hmac(url_without_token.as_bytes())
+        );
         expect == token
     }
 
@@ -177,7 +184,9 @@ mod tests {
         let t = c.upload_token(&PutPolicy::for_key("b", "k", 60));
         let p = c.verify_upload_token(&t).unwrap();
         assert_eq!(p.scope, "b:k");
-        assert!(Credentials::new("ak", "other").verify_upload_token(&t).is_none());
+        assert!(Credentials::new("ak", "other")
+            .verify_upload_token(&t)
+            .is_none());
     }
 
     #[test]
@@ -194,8 +203,20 @@ mod tests {
         // 表单/JSON 才把 body 纳入签名
         let c = Credentials::new("ak", "sk");
         let url = url::Url::parse("http://upload.qiniup.com/?v=2").unwrap();
-        let a = c.sign_v2("POST", &url, Some("application/x-www-form-urlencoded"), &[], b"name=test&language=go");
-        let b = c.sign_v2("POST", &url, Some("application/x-www-form-urlencoded"), &[], b"name=test&language=rs");
+        let a = c.sign_v2(
+            "POST",
+            &url,
+            Some("application/x-www-form-urlencoded"),
+            &[],
+            b"name=test&language=go",
+        );
+        let b = c.sign_v2(
+            "POST",
+            &url,
+            Some("application/x-www-form-urlencoded"),
+            &[],
+            b"name=test&language=rs",
+        );
         assert_ne!(a, b);
         let o1 = c.sign_v2("POST", &url, Some("application/octet-stream"), &[], b"x");
         let o2 = c.sign_v2("POST", &url, Some("application/octet-stream"), &[], b"y");

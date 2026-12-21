@@ -28,13 +28,19 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let mut upload = TransferOptions { overwrite: kodo_core::OverwritePolicy::Always, ..Default::default() };
+        let mut upload = TransferOptions {
+            overwrite: kodo_core::OverwritePolicy::Always,
+            ..Default::default()
+        };
         upload.concurrency = 16;
         Self {
             language: "system".into(),
             theme: "system".into(),
             accent: "cangl".into(),
-            download_dir: dirs::download_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            download_dir: dirs::download_dir()
+                .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             max_running_tasks: 2,
             download_limit_kb: 0,
             upload_limit_kb: 0,
@@ -53,12 +59,15 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn new(dir: &Path) -> Self {
-        Self { path: dir.join("settings.json") }
+        Self {
+            path: dir.join("settings.json"),
+        }
     }
 
     pub fn load(&self) -> Result<Settings, String> {
         match std::fs::read(&self.path) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("设置文件解析失败（{}）：{e}", self.path.display())),
+            Ok(b) => serde_json::from_slice(&b)
+                .map_err(|e| format!("设置文件解析失败（{}）：{e}", self.path.display())),
             Err(_) => Ok(Settings::default()),
         }
     }

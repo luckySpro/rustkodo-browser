@@ -87,6 +87,8 @@ pub struct TaskManager {
     tasks: Mutex<HashMap<String, Entry>>,
     queue: Mutex<VecDeque<String>>,
     events: broadcast::Sender<TaskEvent>,
+    /// 打开时所在的 tokio 运行时。GUI 的同步命令在主线程调用本类型，必须经此句柄派生任务。
+    rt: tokio::runtime::Handle,
 }
 
 fn now_ms() -> i64 {
@@ -98,7 +100,15 @@ fn now_ms() -> i64 {
 
 impl TaskManager {
     /// 打开任务目录，加载已有清单。`resume` 为 true 时自动继续上次未完成（运行中）的任务。
-    pub fn open(dir: impl Into<PathBuf>, provider: ClientProvider, resume: bool) -> std::io::Result<Arc<Self>> {
+    ///
+    /// 必须在 tokio 运行时上下文中调用；之后可从任意线程使用。
+    pub fn open(
+        dir: impl Into<PathBuf>,
+        provider: ClientProvider,
+        resume: bool,
+    ) -> std::io::Result<Arc<Self>> {
+        let rt = tokio::runtime::Handle::try_current()
+            .map_err(|_| std::io::Error::other("TaskManager::open 需要在 tokio 运行时中调用"))?;
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
         let (events, _) = broadcast::channel(256);
@@ -111,6 +121,7 @@ impl TaskManager {
             tasks: Mutex::new(HashMap::new()),
             queue: Mutex::new(VecDeque::new()),
             events,
+            rt,
         });
         let mut to_resume = Vec::new();
         for entry in std::fs::read_dir(&dir)? {
@@ -124,7 +135,13 @@ impl TaskManager {
                         if meta.status == TaskStatus::Running {
                             to_resume.push((meta.created_at, meta.id.clone()));
                         }
-                        mgr.tasks.lock().insert(meta.id.clone(), Entry { manifest: m, running: None });
+                        mgr.tasks.lock().insert(
+                            meta.id.clone(),
+                            Entry {
+                                manifest: m,
+                                running: None,
+                            },
+                        );
                     }
                     Err(e) => tracing::warn!("跳过损坏的清单 {}: {e}", p.display()),
                 },
@@ -166,10 +183,21 @@ impl TaskManager {
     }
 
     fn manifest(&self, id: &str) -> Result<Manifest, String> {
-        self.tasks.lock().get(id).map(|e| e.manifest.clone()).ok_or_else(|| "任务不存在".to_string())
+        self.tasks
+            .lock()
+            .get(id)
+            .map(|e| e.manifest.clone())
+            .ok_or_else(|| "任务不存在".to_string())
     }
 
-    fn base_meta(kind: TaskKind, name: String, profile_id: String, bucket: String, region: String, options: TransferOptions) -> TaskMeta {
+    fn base_meta(
+        kind: TaskKind,
+        name: String,
+        profile_id: String,
+        bucket: String,
+        region: String,
+        options: TransferOptions,
+    ) -> TaskMeta {
         let now = now_ms();
         TaskMeta {
             id: uuid::Uuid::new_v4().simple().to_string(),
@@ -194,17 +222,39 @@ impl TaskManager {
 
     fn register(self: &Arc<Self>, meta: &TaskMeta) -> Result<Manifest, String> {
         let m = Manifest::create(&self.manifest_path(&meta.id), meta).map_err(|e| e.to_string())?;
-        self.tasks.lock().insert(meta.id.clone(), Entry { manifest: m.clone(), running: None });
-        let _ = self.events.send(TaskEvent::Created { id: meta.id.clone() });
+        self.tasks.lock().insert(
+            meta.id.clone(),
+            Entry {
+                manifest: m.clone(),
+                running: None,
+            },
+        );
+        let _ = self.events.send(TaskEvent::Created {
+            id: meta.id.clone(),
+        });
         Ok(m)
     }
 
-    pub fn create_download(self: &Arc<Self>, spec: NewDownload, autostart: bool) -> Result<String, String> {
+    pub fn create_download(
+        self: &Arc<Self>,
+        spec: NewDownload,
+        autostart: bool,
+    ) -> Result<String, String> {
         if spec.keys.is_empty() {
             return Err("没有选择要下载的文件".into());
         }
-        let name = spec.name.clone().unwrap_or_else(|| default_name(&spec.keys));
-        let mut meta = Self::base_meta(TaskKind::Download, name, spec.profile_id, spec.bucket, spec.region, spec.options);
+        let name = spec
+            .name
+            .clone()
+            .unwrap_or_else(|| default_name(&spec.keys));
+        let mut meta = Self::base_meta(
+            TaskKind::Download,
+            name,
+            spec.profile_id,
+            spec.bucket,
+            spec.region,
+            spec.options,
+        );
         meta.remote_base = download_base_prefix(&spec.keys[0]);
         meta.remote_prefixes = spec.keys;
         meta.local_paths = vec![spec.dest];
@@ -227,9 +277,19 @@ impl TaskManager {
             return Err("清单文件中没有 key".into());
         }
         let name = spec.name.clone().unwrap_or_else(|| {
-            list_file.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "导入清单".into())
+            list_file
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "导入清单".into())
         });
-        let mut meta = Self::base_meta(TaskKind::Download, name, spec.profile_id, spec.bucket, spec.region, spec.options);
+        let mut meta = Self::base_meta(
+            TaskKind::Download,
+            name,
+            spec.profile_id,
+            spec.bucket,
+            spec.region,
+            spec.options,
+        );
         meta.remote_base = String::new();
         meta.local_paths = vec![spec.dest];
         meta.list_generation = 1;
@@ -242,12 +302,26 @@ impl TaskManager {
         Ok(meta.id)
     }
 
-    pub fn create_upload(self: &Arc<Self>, spec: NewUpload, autostart: bool) -> Result<String, String> {
+    pub fn create_upload(
+        self: &Arc<Self>,
+        spec: NewUpload,
+        autostart: bool,
+    ) -> Result<String, String> {
         if spec.local_paths.is_empty() {
             return Err("没有选择要上传的文件".into());
         }
-        let name = spec.name.clone().unwrap_or_else(|| default_name(&spec.local_paths));
-        let mut meta = Self::base_meta(TaskKind::Upload, name, spec.profile_id, spec.bucket, spec.region, spec.options);
+        let name = spec
+            .name
+            .clone()
+            .unwrap_or_else(|| default_name(&spec.local_paths));
+        let mut meta = Self::base_meta(
+            TaskKind::Upload,
+            name,
+            spec.profile_id,
+            spec.bucket,
+            spec.region,
+            spec.options,
+        );
         meta.remote_prefixes = vec![spec.remote_prefix];
         meta.local_paths = spec.local_paths;
         self.register(&meta)?;
@@ -285,7 +359,11 @@ impl TaskManager {
     pub fn pause(&self, id: &str) -> Result<(), String> {
         let m = self.manifest(id)?;
         self.queue.lock().retain(|x| x != id);
-        let running = self.tasks.lock().get(id).and_then(|e| e.running.as_ref().map(|r| r.cancel.clone()));
+        let running = self
+            .tasks
+            .lock()
+            .get(id)
+            .and_then(|e| e.running.as_ref().map(|r| r.cancel.clone()));
         match running {
             Some(c) => c.cancel(),
             None => {
@@ -309,7 +387,12 @@ impl TaskManager {
     /// 等待任务停止运行。
     pub async fn wait_idle(&self, id: &str) {
         loop {
-            let running = self.tasks.lock().get(id).map(|e| e.running.is_some()).unwrap_or(false);
+            let running = self
+                .tasks
+                .lock()
+                .get(id)
+                .map(|e| e.running.is_some())
+                .unwrap_or(false);
             if !running {
                 return;
             }
@@ -341,25 +424,43 @@ impl TaskManager {
     /// 增量同步：开始新一代列举并运行。
     pub fn sync(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let m = self.manifest(id)?;
-        if self.tasks.lock().get(id).map(|e| e.running.is_some()).unwrap_or(false) {
+        if self
+            .tasks
+            .lock()
+            .get(id)
+            .map(|e| e.running.is_some())
+            .unwrap_or(false)
+        {
             return Err("任务正在运行，请先暂停".into());
         }
         let meta = m.meta().map_err(|e| e.to_string())?;
         if meta.kind == TaskKind::Download {
-            let dirs: Vec<String> =
-                meta.remote_prefixes.iter().filter(|r| r.is_empty() || r.ends_with('/')).cloned().collect();
+            let dirs: Vec<String> = meta
+                .remote_prefixes
+                .iter()
+                .filter(|r| r.is_empty() || r.ends_with('/'))
+                .cloned()
+                .collect();
             if meta.remote_prefixes.is_empty() {
                 return Err("导入清单的任务没有可同步的远端目录".into());
             }
             m.begin_generation(&dirs).map_err(|e| e.to_string())?;
         } else {
-            m.update_meta(|x| x.list_done = false).map_err(|e| e.to_string())?;
+            m.update_meta(|x| x.list_done = false)
+                .map_err(|e| e.to_string())?;
         }
         self.start(id)
     }
 
-    pub fn retry_failed(self: &Arc<Self>, id: &str, include_need_restore: bool) -> Result<u64, String> {
-        let n = self.manifest(id)?.retry_failed(include_need_restore).map_err(|e| e.to_string())?;
+    pub fn retry_failed(
+        self: &Arc<Self>,
+        id: &str,
+        include_need_restore: bool,
+    ) -> Result<u64, String> {
+        let n = self
+            .manifest(id)?
+            .retry_failed(include_need_restore)
+            .map_err(|e| e.to_string())?;
         if n > 0 {
             self.start(id)?;
         }
@@ -367,7 +468,10 @@ impl TaskManager {
     }
 
     pub fn retry_items(self: &Arc<Self>, id: &str, ids: &[i64]) -> Result<u64, String> {
-        let n = self.manifest(id)?.retry_items(ids).map_err(|e| e.to_string())?;
+        let n = self
+            .manifest(id)?
+            .retry_items(ids)
+            .map_err(|e| e.to_string())?;
         if n > 0 {
             self.start(id)?;
         }
@@ -383,31 +487,39 @@ impl TaskManager {
         }
         let dest = PathBuf::from(meta.local_paths.first().cloned().unwrap_or_default());
         let m2 = m.clone();
-        let bad = tokio::task::spawn_blocking(move || {
-            let mut bad = Vec::new();
-            for st in [ItemState::Done, ItemState::Skipped] {
-                let _ = m2.for_each(Some(st), |it| {
-                    let Some(rel) = it.local_rel_path.as_ref() else { return true };
-                    let Some(p) = join_under(&dest, Path::new(rel)) else { return true };
-                    let ok = match std::fs::metadata(&p) {
-                        Ok(md) => {
-                            (it.size == 0 || md.len() == it.size)
-                                && (!strict
-                                    || !qetag::looks_like_qetag(&it.etag)
-                                    || qetag::of_file(&p).map(|h| h == it.etag).unwrap_or(false))
+        let bad = self
+            .rt
+            .spawn_blocking(move || {
+                let mut bad = Vec::new();
+                for st in [ItemState::Done, ItemState::Skipped] {
+                    let _ = m2.for_each(Some(st), |it| {
+                        let Some(rel) = it.local_rel_path.as_ref() else {
+                            return true;
+                        };
+                        let Some(p) = join_under(&dest, Path::new(rel)) else {
+                            return true;
+                        };
+                        let ok = match std::fs::metadata(&p) {
+                            Ok(md) => {
+                                (it.size == 0 || md.len() == it.size)
+                                    && (!strict
+                                        || !qetag::looks_like_qetag(&it.etag)
+                                        || qetag::of_file(&p)
+                                            .map(|h| h == it.etag)
+                                            .unwrap_or(false))
+                            }
+                            Err(_) => false,
+                        };
+                        if !ok {
+                            bad.push(it.id);
                         }
-                        Err(_) => false,
-                    };
-                    if !ok {
-                        bad.push(it.id);
-                    }
-                    true
-                });
-            }
-            bad
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+                        true
+                    });
+                }
+                bad
+            })
+            .await
+            .map_err(|e| e.to_string())?;
         let n = m.requeue_ids(&bad).map_err(|e| e.to_string())?;
         Ok(n)
     }
@@ -424,23 +536,28 @@ impl TaskManager {
         }
         let dest = PathBuf::from(meta.local_paths.first().cloned().unwrap_or_default());
         let m2 = m.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut ids = Vec::new();
-            let mut deleted = 0u64;
-            let _ = m2.for_each(Some(ItemState::RemoteDeleted), |it| {
-                if let Some(p) = it.local_rel_path.as_ref().and_then(|r| join_under(&dest, Path::new(r))) {
-                    if std::fs::remove_file(&p).is_ok() {
-                        deleted += 1;
+        self.rt
+            .spawn_blocking(move || {
+                let mut ids = Vec::new();
+                let mut deleted = 0u64;
+                let _ = m2.for_each(Some(ItemState::RemoteDeleted), |it| {
+                    if let Some(p) = it
+                        .local_rel_path
+                        .as_ref()
+                        .and_then(|r| join_under(&dest, Path::new(r)))
+                    {
+                        if std::fs::remove_file(&p).is_ok() {
+                            deleted += 1;
+                        }
                     }
-                }
-                ids.push(it.id);
-                true
-            });
-            m2.delete_items(&ids).map_err(|e| e.to_string())?;
-            Ok(deleted)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+                    ids.push(it.id);
+                    true
+                });
+                m2.delete_items(&ids).map_err(|e| e.to_string())?;
+                Ok(deleted)
+            })
+            .await
+            .map_err(|e| e.to_string())?
     }
 
     pub fn page(&self, id: &str, q: &PageQuery) -> Result<Page, String> {
@@ -451,19 +568,32 @@ impl TaskManager {
         self.manifest(id)?.error_groups().map_err(|e| e.to_string())
     }
 
-    pub fn export_csv(&self, id: &str, out: &Path, state: Option<ItemState>) -> Result<u64, String> {
-        self.manifest(id)?.export_csv(out, state).map_err(|e| e.to_string())
+    pub fn export_csv(
+        &self,
+        id: &str,
+        out: &Path,
+        state: Option<ItemState>,
+    ) -> Result<u64, String> {
+        self.manifest(id)?
+            .export_csv(out, state)
+            .map_err(|e| e.to_string())
     }
 
     pub fn update_options(&self, id: &str, options: TransferOptions) -> Result<(), String> {
-        self.manifest(id)?.update_meta(|m| m.options = options).map(|_| ()).map_err(|e| e.to_string())
+        self.manifest(id)?
+            .update_meta(|m| m.options = options)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     pub fn summary(&self, id: &str) -> Result<TaskSummary, String> {
         let (m, progress) = {
             let t = self.tasks.lock();
             let e = t.get(id).ok_or("任务不存在")?;
-            (e.manifest.clone(), e.running.as_ref().map(|r| r.progress.snapshot()))
+            (
+                e.manifest.clone(),
+                e.running.as_ref().map(|r| r.progress.snapshot()),
+            )
         };
         let queued = self.queue.lock().iter().any(|x| x == id);
         Ok(TaskSummary {
@@ -477,17 +607,24 @@ impl TaskManager {
     pub fn list(&self) -> Vec<TaskSummary> {
         let ids: Vec<String> = self.tasks.lock().keys().cloned().collect();
         let mut out: Vec<TaskSummary> = ids.iter().filter_map(|id| self.summary(id).ok()).collect();
-        out.sort_by(|a, b| b.meta.created_at.cmp(&a.meta.created_at));
+        out.sort_by_key(|t| std::cmp::Reverse(t.meta.created_at));
         out
     }
 
     fn pump(self: &Arc<Self>) {
         loop {
-            let running = self.tasks.lock().values().filter(|e| e.running.is_some()).count();
+            let running = self
+                .tasks
+                .lock()
+                .values()
+                .filter(|e| e.running.is_some())
+                .count();
             if running >= self.max_running.load(Ordering::Relaxed) {
                 return;
             }
-            let Some(id) = self.queue.lock().pop_front() else { return };
+            let Some(id) = self.queue.lock().pop_front() else {
+                return;
+            };
             if let Err(e) = self.launch(&id) {
                 tracing::error!(task = %id, "启动失败: {e}");
                 if let Ok(m) = self.manifest(&id) {
@@ -517,7 +654,13 @@ impl TaskManager {
         if meta.options.speed_limit > 0 {
             rate.set_rate(meta.options.speed_limit);
         }
-        let ctx = RunContext { client, manifest: m, cancel: cancel.clone(), progress: progress.clone(), rate };
+        let ctx = RunContext {
+            client,
+            manifest: m,
+            cancel: cancel.clone(),
+            progress: progress.clone(),
+            rate,
+        };
         {
             let mut t = self.tasks.lock();
             let e = t.get_mut(id).ok_or("任务不存在")?;
@@ -527,7 +670,7 @@ impl TaskManager {
         let me = self.clone();
         let id = id.to_string();
         let kind = meta.kind;
-        tokio::spawn(async move {
+        self.rt.spawn(async move {
             let ctx2 = ctx.clone();
             let h = tokio::spawn(async move {
                 match kind {
@@ -550,7 +693,10 @@ impl TaskManager {
             if let Some(e) = me.tasks.lock().get_mut(&id) {
                 e.running = None;
             }
-            let _ = me.events.send(TaskEvent::Finished { id: id.clone(), result });
+            let _ = me.events.send(TaskEvent::Finished {
+                id: id.clone(),
+                result,
+            });
             me.pump();
         });
         Ok(())

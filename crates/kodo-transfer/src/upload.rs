@@ -30,7 +30,10 @@ struct Shared {
 
 /// 计算上传条目：本地路径 → 远端 key。
 pub fn plan_key(remote_prefix: &str, root: &Path, file: &Path) -> String {
-    let base = root.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let base = root
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let rel = file.strip_prefix(root).unwrap_or(Path::new(""));
     let mut p = PathBuf::from(&base);
     if !rel.as_os_str().is_empty() {
@@ -42,7 +45,11 @@ pub fn plan_key(remote_prefix: &str, root: &Path, file: &Path) -> String {
 pub async fn run(ctx: RunContext) -> RunResult {
     let meta = match ctx.manifest.meta() {
         Ok(m) => m,
-        Err(e) => return RunResult::Error { message: e.to_string() },
+        Err(e) => {
+            return RunResult::Error {
+                message: e.to_string(),
+            }
+        }
     };
     let opts = meta.options.clone();
     let _ = ctx.manifest.update_meta(|m| {
@@ -50,7 +57,11 @@ pub async fn run(ctx: RunContext) -> RunResult {
         m.last_error = None;
     });
     let recorder = Recorder::start(ctx.manifest.clone(), opts.max_attempts);
-    let shared = Arc::new(Shared { ctx: ctx.clone(), opts: opts.clone(), bucket: meta.bucket.clone() });
+    let shared = Arc::new(Shared {
+        ctx: ctx.clone(),
+        opts: opts.clone(),
+        bucket: meta.bucket.clone(),
+    });
 
     let listing_done = Arc::new(AtomicBool::new(meta.list_done && meta.list_generation > 0));
     let walk_handle = {
@@ -71,18 +82,48 @@ pub async fn run(ctx: RunContext) -> RunResult {
         })
     };
 
-    let small_aimd = Aimd::new(opts.concurrency.max(1), 1, opts.max_concurrency.max(opts.concurrency).max(1));
-    let large_aimd = Aimd::new(opts.large_file_slots.max(1), 1, opts.large_file_slots.max(1));
+    let small_aimd = Aimd::new(
+        opts.concurrency.max(1),
+        1,
+        opts.max_concurrency.max(opts.concurrency).max(1),
+    );
+    let large_aimd = Aimd::new(
+        opts.large_file_slots.max(1),
+        1,
+        opts.large_file_slots.max(1),
+    );
     let threshold = opts.multipart_threshold.max(4 * 1024 * 1024);
     let out = recorder.sender();
     let worker = |sh: Arc<Shared>, aimd: Arc<Aimd>, item: Item, large: bool| async move {
         upload_item(&sh, &aimd, item, large).await
     };
-    let small = pool(ctx.clone(), out.clone(), shared.clone(), small_aimd, 0, threshold, listing_done.clone(), false, worker);
-    let large = pool(ctx.clone(), out.clone(), shared.clone(), large_aimd, threshold, u64::MAX, listing_done.clone(), true, worker);
+    let small = pool(
+        ctx.clone(),
+        out.clone(),
+        shared.clone(),
+        small_aimd,
+        0,
+        threshold,
+        listing_done.clone(),
+        false,
+        worker,
+    );
+    let large = pool(
+        ctx.clone(),
+        out.clone(),
+        shared.clone(),
+        large_aimd,
+        threshold,
+        u64::MAX,
+        listing_done.clone(),
+        true,
+        worker,
+    );
     tokio::join!(small, large);
     drop(out);
-    let r = walk_handle.await.unwrap_or(ListOutcome::Failed("遍历本地目录异常退出".into()));
+    let r = walk_handle
+        .await
+        .unwrap_or(ListOutcome::Failed("遍历本地目录异常退出".into()));
     drop(shared);
     recorder.finish().await;
     let _ = ctx.manifest.recover_running();
@@ -90,7 +131,12 @@ pub async fn run(ctx: RunContext) -> RunResult {
     finalize(&ctx, r)
 }
 
-async fn walk_local(ctx: &RunContext, roots: Vec<PathBuf>, prefix: String, skip_empty: bool) -> ListOutcome {
+async fn walk_local(
+    ctx: &RunContext,
+    roots: Vec<PathBuf>,
+    prefix: String,
+    skip_empty: bool,
+) -> ListOutcome {
     let generation = match ctx.manifest.begin_generation(&[]) {
         Ok(g) => g,
         Err(e) => return ListOutcome::Failed(e.to_string()),
@@ -103,7 +149,10 @@ async fn walk_local(ctx: &RunContext, roots: Vec<PathBuf>, prefix: String, skip_
         for root in roots {
             let md = std::fs::metadata(&root).map_err(|e| format!("{}: {e}", root.display()))?;
             if md.is_file() {
-                let key = kodo_core::path::relative_to_key(Path::new(root.file_name().unwrap_or_default()), &prefix);
+                let key = kodo_core::path::relative_to_key(
+                    Path::new(root.file_name().unwrap_or_default()),
+                    &prefix,
+                );
                 batch.push((obj(key, &md), root.to_string_lossy().into_owned()));
                 continue;
             }
@@ -121,11 +170,20 @@ async fn walk_local(ctx: &RunContext, roots: Vec<PathBuf>, prefix: String, skip_
                 let ft = entry.file_type();
                 if ft.is_dir() {
                     if !skip_empty && entry.path() != root {
-                        let empty = std::fs::read_dir(entry.path()).map(|mut d| d.next().is_none()).unwrap_or(false);
+                        let empty = std::fs::read_dir(entry.path())
+                            .map(|mut d| d.next().is_none())
+                            .unwrap_or(false);
                         if empty {
                             let key = format!("{}/", plan_key(&prefix, &root, entry.path()));
                             batch.push((
-                                RemoteObject { key, size: 0, etag: String::new(), mtime_ms: 0, mime: None, storage_class: 0 },
+                                RemoteObject {
+                                    key,
+                                    size: 0,
+                                    etag: String::new(),
+                                    mtime_ms: 0,
+                                    mime: None,
+                                    storage_class: 0,
+                                },
                                 entry.path().to_string_lossy().into_owned(),
                             ));
                         }
@@ -177,25 +235,45 @@ fn obj(key: String, md: &std::fs::Metadata) -> RemoteObject {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    RemoteObject { key, size: md.len(), etag: String::new(), mtime_ms, mime: None, storage_class: 0 }
+    RemoteObject {
+        key,
+        size: md.len(),
+        etag: String::new(),
+        mtime_ms,
+        mime: None,
+        storage_class: 0,
+    }
 }
 
 async fn upload_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Outcome {
     let id = item.id;
     let Some(local) = item.local_rel_path.clone().map(PathBuf::from) else {
-        return Outcome::Failed { id, code: "invalid".into(), message: "缺少本地路径".into(), retry: false };
+        return Outcome::Failed {
+            id,
+            code: "invalid".into(),
+            message: "缺少本地路径".into(),
+            retry: false,
+        };
     };
     // 远端已存在的处理
     if !item.key.ends_with('/') && sh.opts.overwrite != OverwritePolicy::Always {
         match sh.ctx.client.stat(&sh.bucket, &item.key).await {
             Ok(remote) => {
                 if sh.opts.overwrite == OverwritePolicy::Never || remote.size == item.size {
-                    return Outcome::Skipped { id, reason: "exists" };
+                    return Outcome::Skipped {
+                        id,
+                        reason: "exists",
+                    };
                 }
             }
             Err(ClientError::NotFound) => {}
             Err(e) if !e.is_retryable() => {
-                return Outcome::Failed { id, code: e.code().as_str().into(), message: e.to_string(), retry: false }
+                return Outcome::Failed {
+                    id,
+                    code: e.code().as_str().into(),
+                    message: e.to_string(),
+                    retry: false,
+                }
             }
             Err(_) => {}
         }
@@ -204,7 +282,12 @@ async fn upload_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Outco
     let mut attempt = 0;
     let r = loop {
         let r = if item.key.ends_with('/') {
-            sh.ctx.client.put_object(&sh.bucket, &item.key, Bytes::new(), sh.opts.storage_class).await.map(|_| 0).map_err(TransferError::from)
+            sh.ctx
+                .client
+                .put_object(&sh.bucket, &item.key, Bytes::new(), sh.opts.storage_class)
+                .await
+                .map(|_| 0)
+                .map_err(TransferError::from)
         } else if large {
             upload_large(sh, &item, &local).await
         } else {
@@ -235,12 +318,21 @@ async fn upload_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Outco
     match r {
         Ok(n) => {
             sh.ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
-            Outcome::Done { id, bytes: n, local_rel_path: None }
+            Outcome::Done {
+                id,
+                bytes: n,
+                local_rel_path: None,
+            }
         }
         Err(TransferError::Cancelled) => Outcome::Requeue { id },
         Err(e) => {
             sh.ctx.progress.files_failed.fetch_add(1, Ordering::Relaxed);
-            Outcome::Failed { id, code: e.code(), message: e.message(), retry: false }
+            Outcome::Failed {
+                id,
+                code: e.code(),
+                message: e.message(),
+                retry: false,
+            }
         }
     }
 }
@@ -248,11 +340,22 @@ async fn upload_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Outco
 async fn upload_small(sh: &Shared, item: &Item, local: &Path) -> Result<u64, TransferError> {
     let data = tokio::fs::read(local).await?;
     if data.len() as u64 != item.size {
-        return Err(TransferError::SizeMismatch { expected: item.size, got: data.len() as u64 });
+        return Err(TransferError::SizeMismatch {
+            expected: item.size,
+            got: data.len() as u64,
+        });
     }
     let n = data.len() as u64;
     sh.ctx.rate.take(data.len()).await;
-    sh.ctx.client.put_object(&sh.bucket, &item.key, Bytes::from(data), sh.opts.storage_class).await?;
+    sh.ctx
+        .client
+        .put_object(
+            &sh.bucket,
+            &item.key,
+            Bytes::from(data),
+            sh.opts.storage_class,
+        )
+        .await?;
     sh.ctx.progress.add_bytes(n);
     Ok(n)
 }
@@ -262,14 +365,21 @@ async fn upload_large(sh: &Shared, item: &Item, local: &Path) -> Result<u64, Tra
     let id = item.id;
     let size = tokio::fs::metadata(local).await?.len();
     if size != item.size {
-        return Err(TransferError::SizeMismatch { expected: item.size, got: size });
+        return Err(TransferError::SizeMismatch {
+            expected: item.size,
+            got: size,
+        });
     }
     let (upload_id, part_size) = match m.upload_session(id).ok().flatten() {
         Some(s) if item.bytes_done > 0 => s,
         _ => {
             let _ = m.clear_parts(id);
             let ps = sh.opts.part_size.clamp(1024 * 1024, 1024 * 1024 * 1024);
-            let uid = sh.ctx.client.multipart_init(&sh.bucket, &item.key, sh.opts.storage_class).await?;
+            let uid = sh
+                .ctx
+                .client
+                .multipart_init(&sh.bucket, &item.key, sh.opts.storage_class)
+                .await?;
             let _ = m.save_upload_session(id, &uid, ps);
             (uid, ps)
         }
@@ -282,7 +392,10 @@ async fn upload_large(sh: &Shared, item: &Item, local: &Path) -> Result<u64, Tra
         .filter_map(|(i, e)| e.map(|e| (i, e)))
         .collect();
     let done_bytes = Arc::new(std::sync::atomic::AtomicU64::new(
-        etags.keys().map(|i| ((*i as u64 + 1) * part_size).min(size) - *i as u64 * part_size).sum(),
+        etags
+            .keys()
+            .map(|i| ((*i as u64 + 1) * part_size).min(size) - *i as u64 * part_size)
+            .sum(),
     ));
     let sem = Arc::new(Semaphore::new(sh.opts.part_concurrency.max(1)));
     let mut set: JoinSet<Result<(u32, String), TransferError>> = JoinSet::new();
@@ -315,7 +428,11 @@ async fn upload_large(sh: &Shared, item: &Item, local: &Path) -> Result<u64, Tra
                     return Err(TransferError::Cancelled);
                 }
                 ctx.rate.take(data.len()).await;
-                match ctx.client.multipart_upload_part(&bucket, &key, &uid, idx + 1, data.clone()).await {
+                match ctx
+                    .client
+                    .multipart_upload_part(&bucket, &key, &uid, idx + 1, data.clone())
+                    .await
+                {
                     Ok(e) => break e,
                     Err(e) if e.is_retryable() && attempt < 5 => {
                         attempt += 1;
@@ -328,7 +445,8 @@ async fn upload_large(sh: &Shared, item: &Item, local: &Path) -> Result<u64, Tra
             let total = done_bytes.fetch_add(len, Ordering::Relaxed) + len;
             ctx.progress.track_update(&key, total);
             let e2 = etag.clone();
-            let _ = tokio::task::spawn_blocking(move || m.mark_part(id, idx, Some(&e2), total)).await;
+            let _ =
+                tokio::task::spawn_blocking(move || m.mark_part(id, idx, Some(&e2), total)).await;
             Ok((idx, etag))
         });
     }
@@ -344,13 +462,27 @@ async fn upload_large(sh: &Shared, item: &Item, local: &Path) -> Result<u64, Tra
             Err(e) => return Err(TransferError::Io(std::io::Error::other(e.to_string()))),
         }
     }
-    let list: Vec<MultipartPart> = etags.into_iter().map(|(i, etag)| MultipartPart { number: i + 1, etag }).collect();
-    match sh.ctx.client.multipart_complete(&sh.bucket, &item.key, &upload_id, &list).await {
+    let list: Vec<MultipartPart> = etags
+        .into_iter()
+        .map(|(i, etag)| MultipartPart {
+            number: i + 1,
+            etag,
+        })
+        .collect();
+    match sh
+        .ctx
+        .client
+        .multipart_complete(&sh.bucket, &item.key, &upload_id, &list)
+        .await
+    {
         Ok(_) => Ok(size),
         Err(e @ ClientError::NotFound) => {
             // 会话已过期：清空后整体重来
             let _ = m.clear_parts(id);
-            Err(TransferError::Client(ClientError::Http { status: 599, message: format!("分片会话失效，将重新上传: {e}") }))
+            Err(TransferError::Client(ClientError::Http {
+                status: 599,
+                message: format!("分片会话失效，将重新上传: {e}"),
+            }))
         }
         Err(e) => Err(e.into()),
     }
@@ -366,7 +498,13 @@ mod tests {
     #[test]
     fn keys() {
         let root = Path::new("/home/u/photos");
-        assert_eq!(plan_key("up", root, Path::new("/home/u/photos/a/b.jpg")), "up/photos/a/b.jpg");
-        assert_eq!(plan_key("", root, Path::new("/home/u/photos/c.jpg")), "photos/c.jpg");
+        assert_eq!(
+            plan_key("up", root, Path::new("/home/u/photos/a/b.jpg")),
+            "up/photos/a/b.jpg"
+        );
+        assert_eq!(
+            plan_key("", root, Path::new("/home/u/photos/c.jpg")),
+            "photos/c.jpg"
+        );
     }
 }

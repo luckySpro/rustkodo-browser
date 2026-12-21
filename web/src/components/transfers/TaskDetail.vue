@@ -104,8 +104,9 @@ const o = reactive<TransferOptions>({ ...m.value.options });
 watch(() => m.value.options, (v) => Object.assign(o, v));
 const saveOptions = () => act(() => call("task_update_options", { id: m.value.id, options: { ...o } }), () => t("settings.saved"));
 
-const statusKey = computed(() => (props.task.queued && !running.value ? "queued" : m.value.status));
-const pill = computed(() => ({ running: "info", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", error: "danger" } as Record<string, string>)[statusKey.value]);
+const statusKey = computed(() => (props.task.queued && !running.value ? "queued" : m.value.status === "completed" && c.value.failed + c.value.need_restore > 0 ? "partial" : m.value.status));
+const version = computed(() => `${m.value.status}:${c.value.done}:${c.value.failed}:${c.value.pending}:${c.value.remote_deleted}`);
+const pill = computed(() => ({ running: "info", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", partial: "warn", error: "danger" } as Record<string, string>)[statusKey.value]);
 const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.list_done && c.value.remote_deleted > 0 && !running.value);
 </script>
 
@@ -120,8 +121,9 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
       </div>
       <div class="acts">
         <button v-if="running || task.queued" class="btn" :disabled="busy" @click="pause"><Icon name="pause" /> {{ t("transfers.act.pause") }}</button>
+        <button v-else-if="m.status === 'completed' && c.failed + c.need_restore" class="btn primary" :disabled="busy" @click="retryFailed"><Icon name="refresh" /> {{ t("transfers.act.retry") }}</button>
         <button v-else-if="m.status !== 'completed'" class="btn primary" :disabled="busy" @click="start"><Icon name="play" /> {{ m.status === "created" ? t("transfers.act.start") : t("transfers.act.resume") }}</button>
-        <button class="btn" :class="{ primary: m.status === 'completed' }" :disabled="busy || running" :title="t('transfers.syncHint')" @click="sync"><Icon name="sync" /> {{ t("transfers.act.sync") }}</button>
+        <button class="btn" :class="{ primary: m.status === 'completed' && !(c.failed + c.need_restore) }" :disabled="busy || running" :title="t('transfers.syncHint')" @click="sync"><Icon name="sync" /> {{ t("transfers.act.sync") }}</button>
         <button v-if="m.kind === 'download'" class="btn icon" :title="t('transfers.act.reveal')" @click="openPath(m.local_paths[0])"><Icon name="folder" /></button>
         <div class="more">
           <button class="btn icon" :title="t('common.more')"><Icon name="more" /></button>
@@ -182,7 +184,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <span class="spacer" />
         <div class="search"><Icon name="search" :size="14" /><input v-model="search" :placeholder="t('transfers.searchKey')" /></div>
       </div>
-      <ManifestTable ref="manifestTable" :task-id="m.id" :state="stateFilter" :search="search" :live="live" retryable />
+      <ManifestTable ref="manifestTable" :task-id="m.id" :state="stateFilter" :search="search" :live="live" :version="version" retryable />
     </section>
 
     <section v-else-if="tab === 'failed'" class="tabbody">
@@ -197,7 +199,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
           <div v-if="t(`transfers.errorHints.${g.code}`) !== `transfers.errorHints.${g.code}`" class="hint">{{ t(`transfers.errorHints.${g.code}`) }}</div>
         </div>
       </div>
-      <ManifestTable :task-id="m.id" state="failed" search="" :live="live" retryable />
+      <ManifestTable :task-id="m.id" state="failed" search="" :live="live" :version="version" retryable />
     </section>
 
     <section v-else-if="tab === 'deleted'" class="tabbody">
@@ -207,7 +209,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <button class="btn" :disabled="busy || !c.remote_deleted" @click="exportCsv('remote_deleted')"><Icon name="export" /> {{ t("transfers.act.export") }}</button>
         <span v-if="c.remote_deleted && !m.list_done" class="muted small">{{ t("transfers.deleteNeedsList") }}</span>
       </div>
-      <ManifestTable ref="deletedTable" :task-id="m.id" state="remote_deleted" search="" :live="false" />
+      <ManifestTable ref="deletedTable" :task-id="m.id" state="remote_deleted" search="" :live="false" :version="version" />
     </section>
 
     <section v-else class="tabbody opts">

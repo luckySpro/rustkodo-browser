@@ -53,7 +53,7 @@ export default {
     title: "传输中心", all: "全部", downloads: "下载", uploads: "上传", startAll: "全部开始", pauseAll: "全部暂停",
     newFromList: "按清单下载", empty: "还没有传输任务", emptyHint: "在“文件”里选择文件或目录，点击下载即可创建任务。",
     pick: "选择左侧的任务查看详情",
-    status: { created: "等待中", running: "进行中", paused: "已暂停", completed: "已完成", error: "出错", queued: "排队中", listing: "列举中" },
+    status: { partial: "部分失败", created: "等待中", running: "进行中", paused: "已暂停", completed: "已完成", error: "出错", queued: "排队中", listing: "列举中" },
     stat: { total: "总数", done: "已完成", failed: "失败", skipped: "跳过", remain: "剩余", remoteDeleted: "远端已删除", speed: "速度", fps: "文件/秒", eta: "预计剩余", concurrency: "并发", listed: "已列举" },
     act: {
       start: "开始", pause: "暂停", resume: "继续", sync: "增量同步", verify: "校验本地", verifyStrict: "严格校验（hash）",

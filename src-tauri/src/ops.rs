@@ -11,12 +11,24 @@ use tauri::{AppHandle, Emitter};
 pub enum OpKind {
     Delete,
     /// 移动到目标目录（`to_prefix` 以 `/` 结尾）或重命名单个对象（`to_key`）
-    Move { to_prefix: Option<String>, to_key: Option<String> },
-    Copy { to_prefix: Option<String>, to_key: Option<String> },
+    Move {
+        to_prefix: Option<String>,
+        to_key: Option<String>,
+    },
+    Copy {
+        to_prefix: Option<String>,
+        to_key: Option<String>,
+    },
     /// 重命名单个文件或目录（目录会把其下全部对象移到新前缀）
-    Rename { to: String },
-    ChangeType { storage_class: u8 },
-    Restore { days: u32 },
+    Rename {
+        to: String,
+    },
+    ChangeType {
+        storage_class: u8,
+    },
+    Restore {
+        days: u32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -30,7 +42,12 @@ pub struct OpProgress {
     pub errors: Vec<(String, String)>,
 }
 
-fn target_key(key: &str, base: &str, to_prefix: &Option<String>, to_key: &Option<String>) -> String {
+fn target_key(
+    key: &str,
+    base: &str,
+    to_prefix: &Option<String>,
+    to_key: &Option<String>,
+) -> String {
     if let Some(k) = to_key {
         return k.clone();
     }
@@ -38,8 +55,19 @@ fn target_key(key: &str, base: &str, to_prefix: &Option<String>, to_key: &Option
     format!("{}{rel}", to_prefix.clone().unwrap_or_default())
 }
 
-pub async fn run(app: AppHandle, client: Client, bucket: String, keys: Vec<String>, op: OpKind, job_id: String) {
-    let mut prog = OpProgress { job_id: job_id.clone(), listing: true, ..Default::default() };
+pub async fn run(
+    app: AppHandle,
+    client: Client,
+    bucket: String,
+    keys: Vec<String>,
+    op: OpKind,
+    job_id: String,
+) {
+    let mut prog = OpProgress {
+        job_id: job_id.clone(),
+        listing: true,
+        ..Default::default()
+    };
     let emit = |p: &OpProgress| {
         let _ = app.emit("op-progress", p.clone());
     };
@@ -56,7 +84,10 @@ pub async fn run(app: AppHandle, client: Client, bucket: String, keys: Vec<Strin
         if k.ends_with('/') {
             let mut marker: Option<String> = None;
             loop {
-                match client.list(&bucket, k, false, marker.as_deref(), 1000).await {
+                match client
+                    .list(&bucket, k, false, marker.as_deref(), 1000)
+                    .await
+                {
                     Ok(page) => {
                         for o in page.objects {
                             items.push((o.key, base.clone()));
@@ -93,12 +124,14 @@ pub async fn run(app: AppHandle, client: Client, bucket: String, keys: Vec<Strin
             .iter()
             .map(|(k, base)| match &op {
                 OpKind::Delete => BatchOp::Delete { key: k.clone() },
-                OpKind::Move { to_prefix, to_key } => {
-                    BatchOp::Move { from: k.clone(), to: target_key(k, base, to_prefix, to_key) }
-                }
-                OpKind::Copy { to_prefix, to_key } => {
-                    BatchOp::Copy { from: k.clone(), to: target_key(k, base, to_prefix, to_key) }
-                }
+                OpKind::Move { to_prefix, to_key } => BatchOp::Move {
+                    from: k.clone(),
+                    to: target_key(k, base, to_prefix, to_key),
+                },
+                OpKind::Copy { to_prefix, to_key } => BatchOp::Copy {
+                    from: k.clone(),
+                    to: target_key(k, base, to_prefix, to_key),
+                },
                 OpKind::Rename { to } => {
                     let dest = if base == k && k.ends_with('/') {
                         // 目录占位对象本身
@@ -108,10 +141,19 @@ pub async fn run(app: AppHandle, client: Client, bucket: String, keys: Vec<Strin
                     } else {
                         to.clone()
                     };
-                    BatchOp::Move { from: k.clone(), to: dest }
+                    BatchOp::Move {
+                        from: k.clone(),
+                        to: dest,
+                    }
                 }
-                OpKind::ChangeType { storage_class } => BatchOp::ChangeType { key: k.clone(), storage_class: *storage_class },
-                OpKind::Restore { days } => BatchOp::Restore { key: k.clone(), days: *days },
+                OpKind::ChangeType { storage_class } => BatchOp::ChangeType {
+                    key: k.clone(),
+                    storage_class: *storage_class,
+                },
+                OpKind::Restore { days } => BatchOp::Restore {
+                    key: k.clone(),
+                    days: *days,
+                },
             })
             .collect();
         match client.batch(&bucket, &ops).await {

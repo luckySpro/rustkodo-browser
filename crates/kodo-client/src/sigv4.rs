@@ -8,7 +8,11 @@ use time::OffsetDateTime;
 type HmacSha256 = Hmac<Sha256>;
 
 /// RFC 3986 unreserved 之外全部编码。
-pub const S3_ENCODE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+pub const S3_ENCODE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 const S3_PATH: &AsciiSet = &S3_ENCODE.remove(b'/');
 
 pub fn encode(s: &str) -> String {
@@ -50,7 +54,10 @@ fn fmt_dates(now: OffsetDateTime) -> (String, String) {
 
 impl SigV4<'_> {
     fn signing_key(&self, date: &str) -> Vec<u8> {
-        let k = hmac(format!("AWS4{}", self.secret_key).as_bytes(), date.as_bytes());
+        let k = hmac(
+            format!("AWS4{}", self.secret_key).as_bytes(),
+            date.as_bytes(),
+        );
         let k = hmac(&k, self.region.as_bytes());
         let k = hmac(&k, self.service.as_bytes());
         hmac(&k, b"aws4_request")
@@ -60,7 +67,10 @@ impl SigV4<'_> {
         let mut q: Vec<(String, String)> =
             query.iter().map(|(k, v)| (encode(k), encode(v))).collect();
         q.sort();
-        q.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&")
+        q.iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&")
     }
 
     /// 预签名 GET/PUT URL。`path` 为未编码路径（以 `/` 开头）。
@@ -76,8 +86,14 @@ impl SigV4<'_> {
         let (date, amz) = fmt_dates(now);
         let scope = format!("{date}/{}/{}/aws4_request", self.region, self.service);
         let mut query = vec![
-            ("X-Amz-Algorithm".to_string(), "AWS4-HMAC-SHA256".to_string()),
-            ("X-Amz-Credential".to_string(), format!("{}/{scope}", self.access_key)),
+            (
+                "X-Amz-Algorithm".to_string(),
+                "AWS4-HMAC-SHA256".to_string(),
+            ),
+            (
+                "X-Amz-Credential".to_string(),
+                format!("{}/{scope}", self.access_key),
+            ),
             ("X-Amz-Date".to_string(), amz.clone()),
             ("X-Amz-Expires".to_string(), expires.to_string()),
             ("X-Amz-SignedHeaders".to_string(), "host".to_string()),
@@ -87,13 +103,21 @@ impl SigV4<'_> {
             "{method}\n{}\n{cq}\nhost:{host}\n\nhost\nUNSIGNED-PAYLOAD",
             encode_path(path)
         );
-        let sts = format!("AWS4-HMAC-SHA256\n{amz}\n{scope}\n{}", sha256_hex(canonical.as_bytes()));
+        let sts = format!(
+            "AWS4-HMAC-SHA256\n{amz}\n{scope}\n{}",
+            sha256_hex(canonical.as_bytes())
+        );
         let sig = hex::encode(hmac(&self.signing_key(&date), sts.as_bytes()));
         query.push(("X-Amz-Signature".to_string(), sig));
-        format!("{scheme_host}{}?{}", encode_path(path), Self::canonical_query(&query))
+        format!(
+            "{scheme_host}{}?{}",
+            encode_path(path),
+            Self::canonical_query(&query)
+        )
     }
 
     /// 头部签名。`headers` 需包含 host；返回需附加的头。
+    #[allow(clippy::too_many_arguments)]
     pub fn sign(
         &self,
         method: &str,
@@ -114,16 +138,22 @@ impl SigV4<'_> {
             headers.push((k.to_ascii_lowercase(), v.trim().to_string()));
         }
         headers.sort();
-        let canonical_headers: String =
-            headers.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
-        let signed: String = headers.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(";");
+        let canonical_headers: String = headers.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
+        let signed: String = headers
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect::<Vec<_>>()
+            .join(";");
         let canonical = format!(
             "{method}\n{}\n{}\n{canonical_headers}\n{signed}\n{payload_sha256}",
             encode_path(path),
             Self::canonical_query(query)
         );
         let scope = format!("{date}/{}/{}/aws4_request", self.region, self.service);
-        let sts = format!("AWS4-HMAC-SHA256\n{amz}\n{scope}\n{}", sha256_hex(canonical.as_bytes()));
+        let sts = format!(
+            "AWS4-HMAC-SHA256\n{amz}\n{scope}\n{}",
+            sha256_hex(canonical.as_bytes())
+        );
         let sig = hex::encode(hmac(&self.signing_key(&date), sts.as_bytes()));
         SignedHeaders {
             authorization: format!(
@@ -158,8 +188,11 @@ mod tests {
             86400,
             now,
         );
-        assert!(url.contains(
-            "X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
-        ), "{url}");
+        assert!(
+            url.contains(
+                "X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+            ),
+            "{url}"
+        );
     }
 }

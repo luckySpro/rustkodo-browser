@@ -21,7 +21,11 @@ pub fn sanitize_segment(seg: &str) -> String {
         return "_".to_string();
     }
     // Windows 不允许结尾的空格和点：逐个替换为 `_`
-    let trail = out.chars().rev().take_while(|c| *c == ' ' || *c == '.').count();
+    let trail = out
+        .chars()
+        .rev()
+        .take_while(|c| *c == ' ' || *c == '.')
+        .count();
     if trail > 0 {
         let keep = out.chars().count() - trail;
         out = out.chars().take(keep).collect::<String>() + &"_".repeat(trail);

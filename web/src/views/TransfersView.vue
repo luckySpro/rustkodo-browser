@@ -39,10 +39,11 @@ watch(shown, (list) => {
 function statusKey(s: TaskSummary) {
   if (s.queued && s.meta.status !== "running") return "queued";
   if (s.meta.status === "running" && s.progress?.listing && !s.counts.total) return "listing";
+  if (s.meta.status === "completed" && s.counts.failed + s.counts.need_restore > 0) return "partial";
   return s.meta.status;
 }
 function statusPill(s: TaskSummary) {
-  return ({ running: "info", listing: "info", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", error: "danger" } as Record<string, string>)[statusKey(s)];
+  return ({ running: "info", listing: "info", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", partial: "warn", error: "danger" } as Record<string, string>)[statusKey(s)];
 }
 
 async function all(cmd: "tasks_start_all" | "tasks_pause_all") {
@@ -66,15 +67,14 @@ const counts = computed(() => ({
       <header class="lh">
         <h1>{{ t("transfers.title") }}</h1>
         <span class="spacer" />
-        <button class="btn sm" @click="fromList = true"><Icon name="import" :size="13" /> {{ t("transfers.newFromList") }}</button>
+        <button class="btn ghost sm icon" :title="t('transfers.startAll')" @click="all('tasks_start_all')"><Icon name="play" :size="13" /></button>
+        <button class="btn ghost sm icon" :title="t('transfers.pauseAll')" @click="all('tasks_pause_all')"><Icon name="pause" :size="13" /></button>
+        <button class="btn sm icon" :title="t('transfers.newFromList')" @click="fromList = true"><Icon name="import" :size="13" /></button>
       </header>
       <div class="filters">
         <button v-for="k in (['all', 'download', 'upload'] as const)" :key="k" class="chip" :class="{ active: kind === k }" @click="kind = k">
           {{ k === "all" ? t("transfers.all") : k === "download" ? t("transfers.downloads") : t("transfers.uploads") }} <span class="count">{{ counts[k] }}</span>
         </button>
-        <span class="spacer" />
-        <button class="btn ghost sm icon" :title="t('transfers.startAll')" @click="all('tasks_start_all')"><Icon name="play" :size="13" /></button>
-        <button class="btn ghost sm icon" :title="t('transfers.pauseAll')" @click="all('tasks_pause_all')"><Icon name="pause" :size="13" /></button>
       </div>
       <div class="items scroll">
         <RouterLink v-for="s in shown" :key="s.meta.id" :to="`/transfers/${s.meta.id}`" class="task" :class="{ on: s.meta.id === selectedId }">

@@ -13,7 +13,11 @@ use kodo_transfer::manager::{NewDownload, NewUpload, TaskEvent};
 use kodo_transfer::{RunResult, TaskManager, TaskSummary};
 
 #[derive(Parser)]
-#[command(name = "rustkodo", version, about = "七牛 Kodo 海量文件下载/上传（清单续传、增量同步）")]
+#[command(
+    name = "rustkodo",
+    version,
+    about = "七牛 Kodo 海量文件下载/上传（清单续传、增量同步）"
+)]
 struct Cli {
     #[command(flatten)]
     conn: Conn,
@@ -168,7 +172,11 @@ enum Cmd {
 
 fn client_config(c: &Conn) -> ClientConfig {
     ClientConfig {
-        mode: if c.s3_endpoint.is_some() { Mode::S3 } else { Mode::Kodo },
+        mode: if c.s3_endpoint.is_some() {
+            Mode::S3
+        } else {
+            Mode::Kodo
+        },
         uc_url: c.uc_url.clone(),
         s3_endpoint: c.s3_endpoint.clone(),
         s3_region: c.s3_region.clone(),
@@ -178,8 +186,12 @@ fn client_config(c: &Conn) -> ClientConfig {
 }
 
 fn make_client(c: &Conn) -> Result<Client> {
-    let ak = c.ak.clone().ok_or_else(|| anyhow!("缺少 AccessKey（--ak 或环境变量 RUSTKODO_AK）"))?;
-    let sk = c.sk.clone().ok_or_else(|| anyhow!("缺少 SecretKey（--sk 或环境变量 RUSTKODO_SK）"))?;
+    let ak =
+        c.ak.clone()
+            .ok_or_else(|| anyhow!("缺少 AccessKey（--ak 或环境变量 RUSTKODO_AK）"))?;
+    let sk =
+        c.sk.clone()
+            .ok_or_else(|| anyhow!("缺少 SecretKey（--sk 或环境变量 RUSTKODO_SK）"))?;
     Ok(Client::new(client_config(c), Credentials::new(ak, sk))?)
 }
 
@@ -241,7 +253,11 @@ async fn watch(
                     p.files_per_sec,
                     p.concurrency,
                     p.active,
-                    if p.listing { format!(" | 已列举 {}", p.listed_objects) } else { String::new() },
+                    if p.listing {
+                        format!(" | 已列举 {}", p.listed_objects)
+                    } else {
+                        String::new()
+                    },
                 );
                 let _ = std::io::stderr().flush();
             }
@@ -272,7 +288,10 @@ async fn watch(
         print_summary(&s);
         if let Ok(groups) = mgr.error_groups(id) {
             for g in groups {
-                println!("  失败原因 {:<14} {:>8} 个  例: {}", g.code, g.count, g.sample);
+                println!(
+                    "  失败原因 {:<14} {:>8} 个  例: {}",
+                    g.code, g.count, g.sample
+                );
             }
         }
     }
@@ -281,9 +300,13 @@ async fn watch(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter(
-        tracing_subscriber::EnvFilter::try_from_env("RUSTKODO_LOG").unwrap_or_else(|_| "warn".into()),
-    ).with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("RUSTKODO_LOG")
+                .unwrap_or_else(|_| "warn".into()),
+        )
+        .with_writer(std::io::stderr)
+        .init();
     let cli = Cli::parse();
     let data_dir = cli
         .data_dir
@@ -291,7 +314,8 @@ async fn main() -> Result<()> {
         .or_else(|| dirs::data_dir().map(|d| d.join("RustKodo")))
         .context("无法确定数据目录，请用 --data-dir 指定")?;
     let conn = cli.conn.clone();
-    let provider: kodo_transfer::ClientProvider = Arc::new(move |_p: &str| make_client(&conn).map_err(|e| e.to_string()));
+    let provider: kodo_transfer::ClientProvider =
+        Arc::new(move |_p: &str| make_client(&conn).map_err(|e| e.to_string()));
     let mgr = TaskManager::open(data_dir.join("tasks"), provider, false)?;
     mgr.set_max_running(1);
 
@@ -305,7 +329,9 @@ async fn main() -> Result<()> {
             let c = make_client(&cli.conn)?;
             let mut marker: Option<String> = None;
             loop {
-                let p = c.list(&bucket, &prefix, true, marker.as_deref(), 1000).await?;
+                let p = c
+                    .list(&bucket, &prefix, true, marker.as_deref(), 1000)
+                    .await?;
                 for d in &p.common_prefixes {
                     println!("{:>12}  {d}", "DIR");
                 }
@@ -318,7 +344,13 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Download { bucket, keys, dest, keys_file, opts } => {
+        Cmd::Download {
+            bucket,
+            keys,
+            dest,
+            keys_file,
+            opts,
+        } => {
             let spec = NewDownload {
                 profile_id: "cli".into(),
                 bucket,
@@ -336,14 +368,22 @@ async fn main() -> Result<()> {
             println!("任务 {id}");
             finish(run_and_watch(&mgr, &id).await?)?;
         }
-        Cmd::Upload { bucket, paths, prefix, opts } => {
+        Cmd::Upload {
+            bucket,
+            paths,
+            prefix,
+            opts,
+        } => {
             let id = mgr
                 .create_upload(
                     NewUpload {
                         profile_id: "cli".into(),
                         bucket,
                         region: String::new(),
-                        local_paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+                        local_paths: paths
+                            .iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect(),
                         remote_prefix: prefix,
                         options: opts.build()?,
                         name: None,
@@ -360,10 +400,18 @@ async fn main() -> Result<()> {
             }
         }
         Cmd::Resume { id } => finish(run_and_watch(&mgr, &id).await?)?,
-        Cmd::Sync { id, delete_local, yes } => {
+        Cmd::Sync {
+            id,
+            delete_local,
+            yes,
+        } => {
             let r = watch(&mgr, &id, |m, id| m.sync(id)).await?;
             if delete_local {
-                let n = mgr.summary(&id).map_err(|e| anyhow!(e))?.counts.remote_deleted;
+                let n = mgr
+                    .summary(&id)
+                    .map_err(|e| anyhow!(e))?
+                    .counts
+                    .remote_deleted;
                 if n > 0 {
                     if !yes {
                         eprint!("将删除 {n} 个本地文件（远端已删除），输入 yes 确认: ");
@@ -374,14 +422,20 @@ async fn main() -> Result<()> {
                             return finish(r);
                         }
                     }
-                    let d = mgr.delete_local_for_remote_deleted(&id).await.map_err(|e| anyhow!(e))?;
+                    let d = mgr
+                        .delete_local_for_remote_deleted(&id)
+                        .await
+                        .map_err(|e| anyhow!(e))?;
                     println!("已删除 {d} 个本地文件");
                 }
             }
             finish(r)?;
         }
         Cmd::Verify { id, strict } => {
-            let n = mgr.verify_local(&id, strict).await.map_err(|e| anyhow!(e))?;
+            let n = mgr
+                .verify_local(&id, strict)
+                .await
+                .map_err(|e| anyhow!(e))?;
             println!("{n} 个文件需要重新下载");
             if n > 0 {
                 finish(run_and_watch(&mgr, &id).await?)?;

@@ -41,7 +41,11 @@ impl Profile {
     pub fn client_config(&self) -> ClientConfig {
         ClientConfig {
             mode: self.mode,
-            uc_url: if self.uc_url.is_empty() { default_uc() } else { self.uc_url.clone() },
+            uc_url: if self.uc_url.is_empty() {
+                default_uc()
+            } else {
+                self.uc_url.clone()
+            },
             s3_endpoint: self.s3_endpoint.clone(),
             s3_region: self.s3_region.clone(),
             s3_path_style: self.s3_path_style,
@@ -89,13 +93,20 @@ impl ProfileStore {
     }
 
     pub fn get(&self, id: &str) -> Option<Profile> {
-        self.data.lock().profiles.iter().find(|p| p.id == id).cloned()
+        self.data
+            .lock()
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
     }
 
     #[allow(dead_code)]
     pub fn active(&self) -> Option<Profile> {
         let d = self.data.lock();
-        d.active.as_ref().and_then(|a| d.profiles.iter().find(|p| &p.id == a).cloned())
+        d.active
+            .as_ref()
+            .and_then(|a| d.profiles.iter().find(|p| &p.id == a).cloned())
     }
 
     pub fn set_active(&self, id: Option<String>) -> Result<(), String> {
@@ -140,7 +151,12 @@ impl ProfileStore {
         self.save(&d)
     }
 
-    pub fn set_bucket_domain(&self, id: &str, bucket: &str, domain: Option<String>) -> Result<(), String> {
+    pub fn set_bucket_domain(
+        &self,
+        id: &str,
+        bucket: &str,
+        domain: Option<String>,
+    ) -> Result<(), String> {
         let mut d = self.data.lock();
         if let Some(p) = d.profiles.iter_mut().find(|p| p.id == id) {
             match domain.filter(|d| !d.is_empty()) {
@@ -157,14 +173,18 @@ impl ProfileStore {
 
     pub fn credentials(&self, id: &str) -> Result<Credentials, String> {
         let p = self.get(id).ok_or("账号不存在")?;
-        let sk = self.load_secret(id).ok_or("找不到该账号的 SecretKey，请重新填写")?;
+        let sk = self
+            .load_secret(id)
+            .ok_or("找不到该账号的 SecretKey，请重新填写")?;
         Ok(Credentials::new(p.access_key, sk))
     }
 
     // ---- 密钥 ----
 
     fn store_secret(&self, id: &str, secret: &str) -> Result<(), String> {
-        self.secrets.lock().insert(id.to_string(), secret.to_string());
+        self.secrets
+            .lock()
+            .insert(id.to_string(), secret.to_string());
         #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
         {
             if let Ok(entry) = keyring::Entry::new(SERVICE, id) {
@@ -230,7 +250,10 @@ impl ProfileStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&self.secrets_fallback, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::set_permissions(
+                &self.secrets_fallback,
+                std::fs::Permissions::from_mode(0o600),
+            );
         }
         Ok(())
     }

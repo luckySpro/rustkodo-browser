@@ -136,13 +136,21 @@ mod tests {
 
     #[test]
     fn classify() {
-        assert!(matches!(ClientError::from_status(403, r#"{"error":"bad token"}"#), ClientError::Auth(m) if m == "bad token"));
-        assert!(matches!(ClientError::from_status(612, ""), ClientError::NotFound));
+        assert!(
+            matches!(ClientError::from_status(403, r#"{"error":"bad token"}"#), ClientError::Auth(m) if m == "bad token")
+        );
+        assert!(matches!(
+            ClientError::from_status(612, ""),
+            ClientError::NotFound
+        ));
         assert!(ClientError::from_status(503, "").is_retryable());
         assert!(ClientError::from_status(503, "").is_congestion());
         assert!(!ClientError::from_status(400, "x").is_retryable());
         assert!(matches!(
-            ClientError::from_status(400, "<Error><Message>archive file is not restored</Message></Error>"),
+            ClientError::from_status(
+                400,
+                "<Error><Message>archive file is not restored</Message></Error>"
+            ),
             ClientError::NeedRestore
         ));
     }

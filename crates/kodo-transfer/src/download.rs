@@ -16,9 +16,9 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::limiter::Aimd;
-use crate::sched::pool;
 use crate::listing::{run_remote_listing, ListOutcome};
 use crate::recorder::Recorder;
+use crate::sched::pool;
 use crate::util::{backoff, replace_file, DirCache, TransferError};
 use crate::{RunContext, RunResult};
 
@@ -38,14 +38,45 @@ struct Shared {
 pub async fn run(ctx: RunContext) -> RunResult {
     let meta = match ctx.manifest.meta() {
         Ok(m) => m,
-        Err(e) => return RunResult::Error { message: e.to_string() },
+        Err(e) => {
+            return RunResult::Error {
+                message: e.to_string(),
+            }
+        }
     };
-    let opts = meta.options.clone();
+    let mut opts = meta.options.clone();
+    // 预检下载地址：没有指定域名且该区域没有 S3 端点时，改用空间绑定的第一个域名；
+    // 仍不可用则整个任务报错，而不是让每个文件各自失败。
+    if opts.domain.as_deref().unwrap_or("").is_empty() {
+        if let Err(e) = ctx
+            .client
+            .download_url(&meta.bucket, "probe", None, 60)
+            .await
+        {
+            if e.is_retryable() {
+                return RunResult::Error {
+                    message: format!("无法获取下载地址: {e}"),
+                };
+            }
+            match ctx.client.bucket_domains(&meta.bucket).await {
+                Ok(d) if !d.is_empty() => opts.domain = Some(d[0].clone()),
+                _ => {
+                    return RunResult::Error {
+                        message: format!("{e}（该空间也没有绑定可用的下载域名）"),
+                    }
+                }
+            }
+        }
+    }
     let Some(dest) = meta.local_paths.first().map(PathBuf::from) else {
-        return RunResult::Error { message: "未设置本地保存目录".into() };
+        return RunResult::Error {
+            message: "未设置本地保存目录".into(),
+        };
     };
     if let Err(e) = tokio::fs::create_dir_all(&dest).await {
-        return RunResult::Error { message: format!("无法创建保存目录 {}: {e}", dest.display()) };
+        return RunResult::Error {
+            message: format!("无法创建保存目录 {}: {e}", dest.display()),
+        };
     }
     let _ = ctx.manifest.update_meta(|m| {
         m.status = TaskStatus::Running;
@@ -77,8 +108,16 @@ pub async fn run(ctx: RunContext) -> RunResult {
         })
     };
 
-    let small_aimd = Aimd::new(opts.concurrency.max(1), 1, opts.max_concurrency.max(opts.concurrency).max(1));
-    let large_aimd = Aimd::new(opts.large_file_slots.max(1), 1, opts.large_file_slots.max(1));
+    let small_aimd = Aimd::new(
+        opts.concurrency.max(1),
+        1,
+        opts.max_concurrency.max(opts.concurrency).max(1),
+    );
+    let large_aimd = Aimd::new(
+        opts.large_file_slots.max(1),
+        1,
+        opts.large_file_slots.max(1),
+    );
     let threshold = opts.multipart_threshold.max(1024 * 1024);
     let progress_conc = {
         let p = ctx.progress.clone();
@@ -98,12 +137,34 @@ pub async fn run(ctx: RunContext) -> RunResult {
     let worker = |sh: Arc<Shared>, aimd: Arc<Aimd>, item: Item, large: bool| async move {
         download_item(&sh, &aimd, item, large).await
     };
-    let small = pool(ctx.clone(), shared.out.clone(), shared.clone(), small_aimd, 0, threshold, listing_done.clone(), false, worker);
-    let large = pool(ctx.clone(), shared.out.clone(), shared.clone(), large_aimd, threshold, u64::MAX, listing_done.clone(), true, worker);
+    let small = pool(
+        ctx.clone(),
+        shared.out.clone(),
+        shared.clone(),
+        small_aimd,
+        0,
+        threshold,
+        listing_done.clone(),
+        false,
+        worker,
+    );
+    let large = pool(
+        ctx.clone(),
+        shared.out.clone(),
+        shared.clone(),
+        large_aimd,
+        threshold,
+        u64::MAX,
+        listing_done.clone(),
+        true,
+        worker,
+    );
     tokio::join!(small, large);
     progress_conc.abort();
 
-    let list_result = list_handle.await.unwrap_or(ListOutcome::Failed("列举任务异常退出".into()));
+    let list_result = list_handle
+        .await
+        .unwrap_or(ListOutcome::Failed("列举任务异常退出".into()));
     drop(shared);
     recorder.finish().await;
     let _ = ctx.manifest.recover_running();
@@ -133,7 +194,11 @@ pub(crate) fn finalize(ctx: &RunContext, list_result: ListOutcome) -> RunResult 
     let failed = counts.failed + counts.need_restore;
     let _ = ctx.manifest.update_meta(|m| {
         m.status = TaskStatus::Completed;
-        m.last_error = if failed > 0 { Some(format!("{failed} 个文件失败")) } else { None };
+        m.last_error = if failed > 0 {
+            Some(format!("{failed} 个文件失败"))
+        } else {
+            None
+        };
     });
     RunResult::Completed { failed }
 }
@@ -141,10 +206,18 @@ pub(crate) fn finalize(ctx: &RunContext, list_result: ListOutcome) -> RunResult 
 async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Outcome {
     let id = item.id;
     let Some(rel) = key_to_relative(&item.key, &sh.base) else {
-        return Outcome::Skipped { id, reason: "directory" };
+        return Outcome::Skipped {
+            id,
+            reason: "directory",
+        };
     };
     let Some(final_path) = join_under(&sh.dest, &rel) else {
-        return Outcome::Failed { id, code: "invalid".into(), message: "非法路径".into(), retry: false };
+        return Outcome::Failed {
+            id,
+            code: "invalid".into(),
+            message: "非法路径".into(),
+            retry: false,
+        };
     };
     let rel_str = rel.to_string_lossy().into_owned();
 
@@ -152,7 +225,12 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
     if let Ok(md) = tokio::fs::metadata(&final_path).await {
         if md.is_file() {
             match sh.opts.overwrite {
-                OverwritePolicy::Never => return Outcome::Skipped { id, reason: "exists" },
+                OverwritePolicy::Never => {
+                    return Outcome::Skipped {
+                        id,
+                        reason: "exists",
+                    }
+                }
                 OverwritePolicy::SkipSame if item.size > 0 && md.len() == item.size => {
                     let same = if sh.opts.verify_hash && qetag::looks_like_qetag(&item.etag) {
                         let p = final_path.clone();
@@ -176,7 +254,12 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
     if let Some(parent) = final_path.parent() {
         if let Err(e) = sh.dirs.ensure(parent).await {
             let te = TransferError::Io(e);
-            return Outcome::Failed { id, code: te.code(), message: te.message(), retry: false };
+            return Outcome::Failed {
+                id,
+                code: te.code(),
+                message: te.message(),
+                retry: false,
+            };
         }
     }
 
@@ -218,17 +301,29 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
     match result {
         Ok(bytes) => {
             if item.mtime_ms > 0 {
-                let ft = filetime::FileTime::from_unix_time(item.mtime_ms / 1000, ((item.mtime_ms % 1000) * 1_000_000) as u32);
+                let ft = filetime::FileTime::from_unix_time(
+                    item.mtime_ms / 1000,
+                    ((item.mtime_ms % 1000) * 1_000_000) as u32,
+                );
                 let _ = filetime::set_file_mtime(&final_path, ft);
             }
             sh.ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
-            Outcome::Done { id, bytes, local_rel_path: Some(rel_str) }
+            Outcome::Done {
+                id,
+                bytes,
+                local_rel_path: Some(rel_str),
+            }
         }
         Err(TransferError::Cancelled) => Outcome::Requeue { id },
         Err(TransferError::Client(ClientError::NeedRestore)) => Outcome::NeedRestore { id },
         Err(e) => {
             sh.ctx.progress.files_failed.fetch_add(1, Ordering::Relaxed);
-            Outcome::Failed { id, code: e.code(), message: e.message(), retry: false }
+            Outcome::Failed {
+                id,
+                code: e.code(),
+                message: e.message(),
+                retry: false,
+            }
         }
     }
 }
@@ -274,7 +369,10 @@ async fn download_small(sh: &Shared, item: &Item, final_path: &Path) -> Result<u
     }
     if item.size > 0 && n != item.size {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(TransferError::SizeMismatch { expected: item.size, got: n });
+        return Err(TransferError::SizeMismatch {
+            expected: item.size,
+            got: n,
+        });
     }
     if let Some(h) = hasher {
         if h.finish() != item.etag {
@@ -297,22 +395,37 @@ async fn download_large(sh: &Shared, item: &Item, final_path: &Path) -> Result<u
     // 分片大小变化或内容变化（bytes_done 归零）时丢弃旧分片
     let session = m.upload_session(id).ok().flatten();
     let stale = item.bytes_done == 0
-        || session.as_ref().map(|(_, ps)| *ps != part_size).unwrap_or(true)
+        || session
+            .as_ref()
+            .map(|(_, ps)| *ps != part_size)
+            .unwrap_or(true)
         || !tmp.exists();
     if stale {
         let _ = m.clear_parts(id);
         let _ = tokio::fs::remove_file(&tmp).await;
         let _ = m.save_upload_session(id, "download", part_size);
     }
-    let done: HashSet<u32> = m.done_parts(id).unwrap_or_default().into_iter().map(|(i, _)| i).collect();
+    let done: HashSet<u32> = m
+        .done_parts(id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect();
     {
-        let f = tokio::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&tmp).await?;
+        let f = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&tmp)
+            .await?;
         if f.metadata().await?.len() != size {
             f.set_len(size).await?;
         }
     }
     let url = Arc::new(url_for(sh, &item.key).await?);
-    let done_bytes = Arc::new(std::sync::atomic::AtomicU64::new(done.iter().map(|i| part_len(*i, part_size, size)).sum()));
+    let done_bytes = Arc::new(std::sync::atomic::AtomicU64::new(
+        done.iter().map(|i| part_len(*i, part_size, size)).sum(),
+    ));
     let sem = Arc::new(Semaphore::new(sh.opts.part_concurrency.max(1)));
     let mut set: JoinSet<Result<(), TransferError>> = JoinSet::new();
     for idx in 0..parts {
@@ -373,7 +486,10 @@ async fn download_large(sh: &Shared, item: &Item, final_path: &Path) -> Result<u
     }
     let len = tokio::fs::metadata(&tmp).await?.len();
     if len != size {
-        return Err(TransferError::SizeMismatch { expected: size, got: len });
+        return Err(TransferError::SizeMismatch {
+            expected: size,
+            got: len,
+        });
     }
     if sh.opts.verify_hash && qetag::looks_like_qetag(&item.etag) {
         let p = tmp.clone();

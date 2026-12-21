@@ -37,8 +37,13 @@ async fn call(
     body: Vec<u8>,
 ) -> Result<String> {
     let parsed = url::Url::parse(url).map_err(|e| ClientError::Invalid(e.to_string()))?;
-    let auth = c.credentials().sign_v2(method.as_str(), &parsed, content_type, &[], &body);
-    let mut req = c.http().request(method, parsed).header("Authorization", auth);
+    let auth = c
+        .credentials()
+        .sign_v2(method.as_str(), &parsed, content_type, &[], &body);
+    let mut req = c
+        .http()
+        .request(method, parsed)
+        .header("Authorization", auth);
     if let Some(ct) = content_type {
         req = req.header("Content-Type", ct);
     }
@@ -89,7 +94,10 @@ struct HostEntry {
 }
 
 fn first(scheme: &str, f: &DomainsField) -> String {
-    f.domains.first().map(|d| domain_to_url(scheme, d)).unwrap_or_default()
+    f.domains
+        .first()
+        .map(|d| domain_to_url(scheme, d))
+        .unwrap_or_default()
 }
 
 pub async fn query_hosts(c: &Client, bucket: &str) -> Result<BucketHosts> {
@@ -110,7 +118,11 @@ pub async fn query_hosts(c: &Client, bucket: &str) -> Result<BucketHosts> {
         hosts: Vec<HostEntry>,
     }
     let q: Q = parse(&text)?;
-    let h = q.hosts.into_iter().next().ok_or_else(|| ClientError::Decode("空的区域信息".into()))?;
+    let h = q
+        .hosts
+        .into_iter()
+        .next()
+        .ok_or_else(|| ClientError::Decode("空的区域信息".into()))?;
     let scheme = scheme_of(uc);
     Ok(BucketHosts {
         region: h.region.or(h.id).unwrap_or_default(),
@@ -132,8 +144,7 @@ pub async fn list_regions(c: &Client) -> Result<Vec<RegionInfo>> {
         regions: Vec<HostEntry>,
     }
     let r: R = parse(&text)?;
-    Ok(r
-        .regions
+    Ok(r.regions
         .into_iter()
         .map(|h| {
             let id = h.id.clone().or(h.region.clone()).unwrap_or_default();
@@ -148,7 +159,14 @@ pub async fn list_regions(c: &Client) -> Result<Vec<RegionInfo>> {
 
 pub async fn list_buckets(c: &Client) -> Result<Vec<BucketInfo>> {
     let uc = c.config().uc_url.trim_end_matches('/');
-    let text = call(c, Method::GET, &format!("{uc}/v2/buckets?shared=rd"), None, vec![]).await?;
+    let text = call(
+        c,
+        Method::GET,
+        &format!("{uc}/v2/buckets?shared=rd"),
+        None,
+        vec![],
+    )
+    .await?;
     if text.trim().is_empty() || text.trim() == "null" {
         return Ok(vec![]);
     }
@@ -157,7 +175,11 @@ pub async fn list_buckets(c: &Client) -> Result<Vec<BucketInfo>> {
         .into_iter()
         .map(|v| BucketInfo {
             name: v["tbl"].as_str().unwrap_or_default().to_string(),
-            region: v["region"].as_str().or(v["zone"].as_str()).unwrap_or_default().to_string(),
+            region: v["region"]
+                .as_str()
+                .or(v["zone"].as_str())
+                .unwrap_or_default()
+                .to_string(),
             created_at: v["ctime"].as_i64().unwrap_or(0),
             remark: v["remark"].as_str().unwrap_or_default().to_string(),
             perm: v["perm"].as_u64().unwrap_or(0) as u8,
@@ -169,22 +191,42 @@ pub async fn list_buckets(c: &Client) -> Result<Vec<BucketInfo>> {
 
 pub async fn create_bucket(c: &Client, name: &str, region: &str) -> Result<()> {
     let uc = c.config().uc_url.trim_end_matches('/');
-    call(c, Method::POST, &format!("{uc}/mkbucketv3/{name}/region/{region}"), Some(FORM), vec![])
-        .await
-        .map(|_| ())
+    call(
+        c,
+        Method::POST,
+        &format!("{uc}/mkbucketv3/{name}/region/{region}"),
+        Some(FORM),
+        vec![],
+    )
+    .await
+    .map(|_| ())
 }
 
 pub async fn delete_bucket(c: &Client, name: &str) -> Result<()> {
     let uc = c.config().uc_url.trim_end_matches('/');
-    call(c, Method::POST, &format!("{uc}/drop/{name}"), Some(FORM), vec![]).await.map(|_| ())
+    call(
+        c,
+        Method::POST,
+        &format!("{uc}/drop/{name}"),
+        Some(FORM),
+        vec![],
+    )
+    .await
+    .map(|_| ())
 }
 
 pub async fn update_remark(c: &Client, name: &str, remark: &str) -> Result<()> {
     let uc = c.config().uc_url.trim_end_matches('/');
     let body = serde_json::to_vec(&serde_json::json!({ "remark": remark })).unwrap();
-    call(c, Method::PUT, &format!("{uc}/buckets/{name}?remark"), Some("application/json"), body)
-        .await
-        .map(|_| ())
+    call(
+        c,
+        Method::PUT,
+        &format!("{uc}/buckets/{name}?remark"),
+        Some("application/json"),
+        body,
+    )
+    .await
+    .map(|_| ())
 }
 
 pub async fn domains(c: &Client, bucket: &str) -> Result<Vec<String>> {
@@ -272,7 +314,14 @@ pub async fn list(
 
 pub async fn stat(c: &Client, bucket: &str, key: &str) -> Result<RemoteObject> {
     let h = c.bucket_hosts(bucket).await?;
-    let text = call(c, Method::GET, &format!("{}/stat/{}", h.rs, encode_entry(bucket, key)), None, vec![]).await?;
+    let text = call(
+        c,
+        Method::GET,
+        &format!("{}/stat/{}", h.rs, encode_entry(bucket, key)),
+        None,
+        vec![],
+    )
+    .await?;
     let v: Value = parse(&text)?;
     Ok(RemoteObject {
         key: key.to_string(),
@@ -304,8 +353,16 @@ pub async fn form_upload(
         .text("token", up_token(c, bucket, key, storage_class))
         .text("key", key.to_string())
         .text("crc32", crc.to_string())
-        .part("file", reqwest::multipart::Part::stream(data).file_name(file_name));
-    let resp = c.http().post(format!("{}/", h.up)).multipart(form).send().await?;
+        .part(
+            "file",
+            reqwest::multipart::Part::stream(data).file_name(file_name),
+        );
+    let resp = c
+        .http()
+        .post(format!("{}/", h.up))
+        .multipart(form)
+        .send()
+        .await?;
     let status = resp.status().as_u16();
     let text = resp.text().await?;
     if !(200..300).contains(&status) {
@@ -316,7 +373,11 @@ pub async fn form_upload(
 }
 
 fn mp_base(up: &str, bucket: &str, key: &str) -> String {
-    let k = if key.is_empty() { "~".to_string() } else { urlsafe_b64(key.as_bytes()) };
+    let k = if key.is_empty() {
+        "~".to_string()
+    } else {
+        urlsafe_b64(key.as_bytes())
+    };
     format!("{up}/buckets/{bucket}/objects/{k}/uploads")
 }
 
@@ -350,7 +411,15 @@ async fn up_call(
 pub async fn mp_init(c: &Client, bucket: &str, key: &str, sc: Option<u8>) -> Result<String> {
     let h = c.bucket_hosts(bucket).await?;
     let token = up_token(c, bucket, key, sc);
-    let v = up_call(c, Method::POST, mp_base(&h.up, bucket, key), &token, "application/json", Bytes::new()).await?;
+    let v = up_call(
+        c,
+        Method::POST,
+        mp_base(&h.up, bucket, key),
+        &token,
+        "application/json",
+        Bytes::new(),
+    )
+    .await?;
     v["uploadId"]
         .as_str()
         .map(String::from)
@@ -368,8 +437,19 @@ pub async fn mp_part(
     let h = c.bucket_hosts(bucket).await?;
     let token = up_token(c, bucket, key, None);
     let url = format!("{}/{upload_id}/{number}", mp_base(&h.up, bucket, key));
-    let v = up_call(c, Method::PUT, url, &token, "application/octet-stream", data).await?;
-    v["etag"].as_str().map(String::from).ok_or_else(|| ClientError::Decode("缺少 etag".into()))
+    let v = up_call(
+        c,
+        Method::PUT,
+        url,
+        &token,
+        "application/octet-stream",
+        data,
+    )
+    .await?;
+    v["etag"]
+        .as_str()
+        .map(String::from)
+        .ok_or_else(|| ClientError::Decode("缺少 etag".into()))
 }
 
 pub async fn mp_complete(
@@ -386,7 +466,15 @@ pub async fn mp_complete(
         "fname": key.rsplit('/').next().unwrap_or(key),
     });
     let url = format!("{}/{upload_id}", mp_base(&h.up, bucket, key));
-    let v = up_call(c, Method::POST, url, &token, "application/json", Bytes::from(serde_json::to_vec(&body).unwrap())).await?;
+    let v = up_call(
+        c,
+        Method::POST,
+        url,
+        &token,
+        "application/json",
+        Bytes::from(serde_json::to_vec(&body).unwrap()),
+    )
+    .await?;
     Ok(v["hash"].as_str().unwrap_or_default().to_string())
 }
 
@@ -394,7 +482,16 @@ pub async fn mp_abort(c: &Client, bucket: &str, key: &str, upload_id: &str) -> R
     let h = c.bucket_hosts(bucket).await?;
     let token = up_token(c, bucket, key, None);
     let url = format!("{}/{upload_id}", mp_base(&h.up, bucket, key));
-    up_call(c, Method::DELETE, url, &token, "application/json", Bytes::new()).await.map(|_| ())
+    up_call(
+        c,
+        Method::DELETE,
+        url,
+        &token,
+        "application/json",
+        Bytes::new(),
+    )
+    .await
+    .map(|_| ())
 }
 
 fn op_string(bucket: &str, op: &BatchOp) -> String {
@@ -414,7 +511,10 @@ fn op_string(bucket: &str, op: &BatchOp) -> String {
             format!("/chtype/{}/type/{storage_class}", encode_entry(bucket, key))
         }
         BatchOp::Restore { key, days } => {
-            format!("/restoreAr/{}/freezeAfterDays/{days}", encode_entry(bucket, key))
+            format!(
+                "/restoreAr/{}/freezeAfterDays/{days}",
+                encode_entry(bucket, key)
+            )
         }
     }
 }
@@ -428,10 +528,21 @@ pub async fn batch(c: &Client, bucket: &str, ops: &[BatchOp]) -> Result<Vec<Resu
             .map(|op| format!("op={}", crate::sigv4::encode(&op_string(bucket, op))))
             .collect::<Vec<_>>()
             .join("&");
-        let text = match call(c, Method::POST, &format!("{}/batch", h.rs), Some(FORM), body.into_bytes()).await {
+        let text = match call(
+            c,
+            Method::POST,
+            &format!("{}/batch", h.rs),
+            Some(FORM),
+            body.into_bytes(),
+        )
+        .await
+        {
             Ok(t) => t,
             // 298 部分失败时也返回 JSON 数组
-            Err(ClientError::Http { status: 298, message }) => message,
+            Err(ClientError::Http {
+                status: 298,
+                message,
+            }) => message,
             Err(e) => return Err(e),
         };
         let arr: Vec<Value> = parse(&text)?;
@@ -441,7 +552,13 @@ pub async fn batch(c: &Client, bucket: &str, ops: &[BatchOp]) -> Result<Vec<Resu
                 out.push(Ok(()));
             } else {
                 let msg = v["data"]["error"].as_str().unwrap_or_default();
-                out.push(Err(ClientError::from_status(code, &format!("{{\"error\":{}}}", serde_json::Value::String(msg.to_string())))));
+                out.push(Err(ClientError::from_status(
+                    code,
+                    &format!(
+                        "{{\"error\":{}}}",
+                        serde_json::Value::String(msg.to_string())
+                    ),
+                )));
             }
         }
     }

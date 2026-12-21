@@ -60,7 +60,9 @@ impl TransferError {
         match self {
             TransferError::Client(e) => e.code().as_str().to_string(),
             TransferError::Io(e) if is_disk_full(e) => "disk_full".into(),
-            TransferError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => "permission".into(),
+            TransferError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                "permission".into()
+            }
             TransferError::Io(_) => "io".into(),
             TransferError::SizeMismatch { .. } => "size_mismatch".into(),
             TransferError::HashMismatch => "hash_mismatch".into(),
@@ -72,7 +74,9 @@ impl TransferError {
         match self {
             TransferError::Client(e) => e.to_string(),
             TransferError::Io(e) => format!("本地文件错误: {e}"),
-            TransferError::SizeMismatch { expected, got } => format!("大小不一致：期望 {expected}，实际 {got}"),
+            TransferError::SizeMismatch { expected, got } => {
+                format!("大小不一致：期望 {expected}，实际 {got}")
+            }
             TransferError::HashMismatch => "内容校验失败（hash 不一致）".into(),
             TransferError::Cancelled => "已取消".into(),
         }
@@ -93,7 +97,9 @@ impl TransferError {
 }
 
 pub fn is_disk_full(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::StorageFull || e.raw_os_error() == Some(28) || e.raw_os_error() == Some(112)
+    e.kind() == io::ErrorKind::StorageFull
+        || e.raw_os_error() == Some(28)
+        || e.raw_os_error() == Some(112)
 }
 
 /// 指数退避 + 抖动。
