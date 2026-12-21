@@ -114,6 +114,16 @@ export default {
     perfHint: "Higher concurrency helps most with many small files; it backs off automatically when throttled.",
     license: "Apache-2.0 · Interaction inspired by qiniu/kodo-browser, independently implemented.",
   },
+  save: {
+    label: "Save mode", direct: "Save directly", staging: "Stage locally, then move", archive: "Pack into archives",
+    directHint: "Files are written straight into the destination folder.",
+    stagingHint: "Downloads go to this computer's disk first and are moved in the background as fast as the destination disk allows. The network no longer waits on a slow disk, but moving still runs at the destination disk's speed.",
+    archiveHint: "Small files are written in order into a few large tar files (files over 8 MB are still saved on their own), so the destination disk only does large sequential writes, which is usually much faster. Unpack before use; per-file verify and sync delete are not available.",
+    stagingDir: "Staging folder", stagingDefault: "Default: system cache folder", stagingLimit: "Staging limit (GB)",
+    stagingLimitHint: "When staging is full, downloads wait for moves to free space. Make sure this computer's disk has enough free space.",
+    volume: "Volume size", volumeFat: "4 GB (FAT32 compatible)",
+    live: "{pending} waiting to move · {moved} moved · {ms} ms per file", liveFailed: "{n} failed to move",
+  },
   diag: {
     button: "Diagnose speed", title: "Speed diagnosis",
     intro: "Checks the disk and port behind the save location, then measures disk writes and network downloads separately to show what is slow. Takes about 30 seconds; remote data is only read and test files are deleted afterwards.",

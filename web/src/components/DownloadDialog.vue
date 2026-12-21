@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import Modal from "./Modal.vue";
 import Icon from "./Icon.vue";
+import SaveModeField from "./SaveModeField.vue";
 import { call, pickDirectory, pickOpenFile, type TransferOptions } from "../lib/api";
 import { activeProfile, errText, refreshTasks, store, toast } from "../lib/store";
 import { baseName } from "../lib/format";
@@ -46,7 +47,7 @@ async function start() {
       spec: {
         profile_id: activeProfile.value!.id, bucket: bucket.value, region: props.region,
         keys: props.fromList ? [] : props.keys, dest: dest.value,
-        options: { ...o, domain: domain.value || null }, name: null,
+        options: { ...o, domain: domain.value || null, staging_dir: o.staging_dir || null }, name: null,
       },
       listFile: props.fromList ? listFile.value : null,
     });
@@ -92,6 +93,7 @@ async function start() {
         <button :class="{ on: o.overwrite === 'never' }" @click="o.overwrite = 'never'">{{ t("download.never") }}</button>
       </div>
     </div>
+    <SaveModeField :o="o" />
     <button class="btn ghost sm adv" @click="advanced = !advanced"><Icon :name="advanced ? 'chevronDown' : 'chevron'" :size="13" /> {{ t("download.advanced") }}</button>
     <div v-if="advanced" class="grid">
       <div class="field"><label>{{ t("download.concurrency") }}: {{ o.concurrency }}</label><input v-model.number="o.concurrency" type="range" min="1" max="256" /></div>

@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Icon from "../Icon.vue";
 import Modal from "../Modal.vue";
+import SaveModeField from "../SaveModeField.vue";
 import ManifestTable from "./ManifestTable.vue";
 import DiagnoseDialog from "./DiagnoseDialog.vue";
 import { call, openPath, pickSaveFile, type ErrorGroup, type ItemState, type TaskSummary, type TransferOptions } from "../../lib/api";
@@ -170,6 +171,11 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <span>{{ t("diag.live", { net: p.avg_net_ms ?? 0, disk: p.avg_disk_ms ?? 0, wait: p.disk_waiting ?? 0 }) }}</span>
         <b v-if="diskBound">{{ t("diag.liveDiskBound") }}</b>
       </div>
+      <div v-if="p && ((p.move_pending ?? 0) > 0 || (p.moved_files ?? 0) > 0 || (p.move_failed ?? 0) > 0)" class="split" :class="{ warn: (p.move_failed ?? 0) > 0 }">
+        <Icon name="move" :size="14" />
+        <span>{{ t("save.live", { pending: (p.move_pending ?? 0).toLocaleString(), moved: (p.moved_files ?? 0).toLocaleString(), ms: p.avg_move_ms ?? 0 }) }}</span>
+        <b v-if="(p.move_failed ?? 0) > 0" :title="p.move_error ?? ''">{{ t("save.liveFailed", { n: p.move_failed }) }}</b>
+      </div>
       <div v-if="running && p?.current.length" class="current">
         <div v-for="[k, done, size] in p.current.slice(0, 4)" :key="k" class="cur">
           <span class="ellipsis mono">{{ k }}</span>
@@ -236,6 +242,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         </div>
         <label v-if="m.kind === 'download'" class="row check"><input v-model="o.verify_hash" type="checkbox" /> {{ t("download.verify") }}</label>
       </div>
+      <SaveModeField v-if="m.kind === 'download'" :o="o" />
       <div class="row"><button class="btn primary" :disabled="busy" @click="saveOptions">{{ t("common.save") }}</button></div>
       <dl class="meta-list">
         <dt>{{ t("transfers.from") }}</dt><dd class="mono selectable">{{ from }}</dd>

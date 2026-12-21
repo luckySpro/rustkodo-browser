@@ -6,6 +6,7 @@ import Icon from "../components/Icon.vue";
 import Modal from "../components/Modal.vue";
 import AccountForm from "../components/AccountForm.vue";
 import UpdateDialog from "../components/UpdateDialog.vue";
+import SaveModeField from "../components/SaveModeField.vue";
 import { LANGS } from "../i18n";
 import { call, pickDirectory, type AppInfo, type Profile, type Settings, type UpdateStatus } from "../lib/api";
 import { applyAppearance, errText, loadProfiles, saveSettings, store, toast } from "../lib/store";
@@ -150,6 +151,7 @@ const swatch: Record<string, string> = { cangl: "#2E5D4A", zhuqiang: "#C41E3A", 
             <div class="field"><label>{{ t("settings.downloadLimit") }}</label><input v-model.number="draft.download_limit_kb" class="input" type="number" min="0" /></div>
             <div class="field"><label>{{ t("settings.uploadLimit") }}</label><input v-model.number="draft.upload_limit_kb" class="input" type="number" min="0" /></div>
           </div>
+          <SaveModeField :o="draft.download" />
         </div>
         <h3>{{ t("transfers.downloads") }}</h3>
         <div class="group card grid">

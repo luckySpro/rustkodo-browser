@@ -57,7 +57,13 @@ export interface TransferOptions {
   skip_empty_dirs: boolean;
   domain?: string | null;
   storage_class?: number | null;
+  save_mode?: SaveMode;
+  staging_dir?: string | null;
+  staging_limit_mb?: number;
+  archive_volume_mb?: number;
 }
+
+export type SaveMode = "direct" | "staging" | "archive";
 
 export interface TaskMeta {
   id: string;
@@ -96,6 +102,11 @@ export interface ProgressSnapshot {
   avg_net_ms?: number;
   avg_disk_ms?: number;
   disk_waiting?: number;
+  move_pending?: number;
+  moved_files?: number;
+  move_failed?: number;
+  avg_move_ms?: number;
+  move_error?: string | null;
   current: [string, number, number][];
 }
 

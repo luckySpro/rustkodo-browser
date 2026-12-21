@@ -540,3 +540,188 @@ async fn flat_directory_split_listing_covers_everything() {
     let s2 = mgr.summary(&id).unwrap();
     assert_eq!(s2.counts.remote_deleted, 0);
 }
+
+/// 读取 tar（支持 PAX path），返回 (包内路径, 内容)。
+fn read_tar(p: &Path) -> Vec<(String, Vec<u8>)> {
+    let data = read(p);
+    let oct = |b: &[u8]| {
+        let s: String = b
+            .iter()
+            .take_while(|&&c| c != 0 && c != b' ')
+            .map(|&c| c as char)
+            .collect();
+        usize::from_str_radix(s.trim(), 8).unwrap_or(0)
+    };
+    let mut out = Vec::new();
+    let mut off = 0usize;
+    let mut pax: Option<String> = None;
+    while off + 512 <= data.len() {
+        let h = &data[off..off + 512];
+        if h.iter().all(|&b| b == 0) {
+            break;
+        }
+        let size = oct(&h[124..136]);
+        let body = &data[off + 512..off + 512 + size];
+        if h[156] == b'x' {
+            let s = String::from_utf8(body.to_vec()).unwrap();
+            pax = Some(
+                s.split_once(' ')
+                    .unwrap()
+                    .1
+                    .strip_prefix("path=")
+                    .unwrap()
+                    .trim_end()
+                    .to_string(),
+            );
+        } else {
+            let name = pax.take().unwrap_or_else(|| {
+                String::from_utf8_lossy(&h[..100])
+                    .trim_end_matches('\0')
+                    .to_string()
+            });
+            out.push((name, body.to_vec()));
+        }
+        off += 512 + size.div_ceil(512) * 512;
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn staging_mode_moves_everything_to_destination() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state.generate(
+        "b",
+        (0..300).map(|i| (format!("root/d{}/f{i}.txt", i % 5), 500 + i as u64)),
+    );
+    m.state
+        .generate("b", [("root/big.bin".to_string(), 3 * 1024 * 1024 + 7)]);
+    m.state.faults.write().download_fail_rate = 0.05;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("out");
+    let staging = dir.path().join("staging");
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let mut o = opts(&m, "b");
+    o.save_mode = kodo_core::SaveMode::Staging;
+    o.staging_dir = Some(staging.to_string_lossy().into());
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["root/".into()],
+                dest: dest.to_string_lossy().into(),
+                options: o.clone(),
+                name: None,
+            },
+            false,
+        )
+        .unwrap();
+    // 上次中断留在暂存区的完整文件：这次启动后也要搬过去
+    let left = staging.join(&id).join("root/leftover.txt");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    std::fs::write(&left, b"left").unwrap();
+    mgr.start(&id).unwrap();
+    let r = wait_finished(&mgr, &mut rx, &id).await;
+    assert_eq!(
+        r,
+        RunResult::Completed { failed: 0 },
+        "{:?}",
+        mgr.summary(&id).unwrap().meta.last_error
+    );
+    assert_eq!(mgr.summary(&id).unwrap().counts.done, 301);
+    for i in [0usize, 17, 299] {
+        let k = format!("root/d{}/f{i}.txt", i % 5);
+        assert_eq!(
+            read(&dest.join(&k)),
+            m.state.content("b", &k).unwrap().to_vec()
+        );
+    }
+    assert_eq!(
+        read(&dest.join("root/big.bin")),
+        m.state.content("b", "root/big.bin").unwrap().to_vec()
+    );
+    assert_eq!(read(&dest.join("root/leftover.txt")), b"left");
+    // 暂存区搬空
+    assert_eq!(
+        kodo_transfer::sink::staged_file_count(&staging.join(&id)),
+        0
+    );
+    // 本地校验认得目标目录里的文件
+    assert_eq!(mgr.verify_local(&id, false).await.unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn archive_mode_packs_small_files_and_resumes() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state
+        .generate("b", (0..400).map(|i| (format!("pics/图{i:04}.jpg"), 3000)));
+    m.state
+        .generate("b", [("pics/big.bin".to_string(), 9 * 1024 * 1024)]);
+    m.state.faults.write().latency_ms = 5;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("out");
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let mut o = opts(&m, "b");
+    o.save_mode = kodo_core::SaveMode::Archive;
+    o.concurrency = 4;
+    o.max_concurrency = 4;
+    o.multipart_threshold = 16 * 1024 * 1024;
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["pics/".into()],
+                dest: dest.to_string_lossy().into(),
+                options: o,
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    loop {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        if mgr.summary(&id).unwrap().counts.done >= 60 {
+            break;
+        }
+    }
+    mgr.pause(&id).unwrap();
+    assert_eq!(wait_finished(&mgr, &mut rx, &id).await, RunResult::Paused);
+    m.state.faults.write().latency_ms = 0;
+    mgr.start(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    // 大文件照常保存；小文件不在目标盘上逐个出现
+    assert_eq!(
+        read(&dest.join("pics/big.bin")),
+        m.state.content("b", "pics/big.bin").unwrap().to_vec()
+    );
+    assert!(!dest.join("pics/图0000.jpg").exists());
+    let mut vols: Vec<_> = std::fs::read_dir(&dest)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "tar"))
+        .collect();
+    vols.sort();
+    assert!(vols.len() >= 2, "暂停续传后应写进新分卷: {vols:?}");
+    let mut seen = std::collections::HashMap::new();
+    for v in &vols {
+        for (name, body) in read_tar(v) {
+            seen.insert(name, body);
+        }
+    }
+    assert_eq!(seen.len(), 400);
+    for i in [0usize, 123, 399] {
+        let k = format!("pics/图{i:04}.jpg");
+        assert_eq!(seen[&k], m.state.content("b", &k).unwrap().to_vec());
+    }
+    // 打包保存不支持逐个校验
+    assert!(mgr.verify_local(&id, false).await.is_err());
+}

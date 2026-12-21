@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use kodo_client::{Client, ClientConfig, Credentials, Mode};
-use kodo_core::{ItemState, OverwritePolicy, TransferOptions};
+use kodo_core::{ItemState, OverwritePolicy, SaveMode, TransferOptions};
 use kodo_transfer::manager::{NewDownload, NewUpload, TaskEvent};
 use kodo_transfer::{RunResult, TaskManager, TaskSummary};
 
@@ -81,6 +81,18 @@ struct TOpts {
     /// 下载域名（如 https://cdn.example.com），不填走 S3 端点
     #[arg(long)]
     domain: Option<String>,
+    /// 保存方式：direct（直接写入）/ staging（先存本地再转存）/ archive（小文件打包成 tar 分卷）
+    #[arg(long, default_value = "direct")]
+    save_mode: String,
+    /// 先存本地再转存的暂存目录（默认系统缓存目录下的 RustKodo/staging）
+    #[arg(long)]
+    staging_dir: Option<String>,
+    /// 暂存区积压上限（GB），满了下载会等转存腾出空间
+    #[arg(long, default_value_t = 20)]
+    staging_limit_gb: u64,
+    /// 打包保存时每个 tar 分卷的大小上限（MB）
+    #[arg(long, default_value_t = 4000)]
+    archive_volume_mb: u64,
 }
 
 impl TOpts {
@@ -101,6 +113,15 @@ impl TOpts {
             },
             verify_hash: self.verify,
             domain: self.domain.clone(),
+            save_mode: match self.save_mode.as_str() {
+                "direct" => SaveMode::Direct,
+                "staging" => SaveMode::Staging,
+                "archive" => SaveMode::Archive,
+                o => bail!("未知的 --save-mode: {o}（可选 direct / staging / archive）"),
+            },
+            staging_dir: self.staging_dir.clone(),
+            staging_limit_mb: self.staging_limit_gb.max(1) * 1024,
+            archive_volume_mb: self.archive_volume_mb,
             ..Default::default()
         })
     }
@@ -344,6 +365,9 @@ async fn watch(
                         String::new()
                     },
                 );
+                if p.move_pending > 0 || p.moved_files > 0 {
+                    eprint!("| 待转存 {} 已转存 {}   ", p.move_pending, p.moved_files);
+                }
                 let _ = std::io::stderr().flush();
             }
         }

@@ -409,6 +409,14 @@ impl TaskManager {
             if let Ok(meta) = e.manifest.meta() {
                 if meta.kind == TaskKind::Download {
                     cleanup_temp_files(&e.manifest, &meta);
+                    if meta.options.save_mode == kodo_core::SaveMode::Staging {
+                        // 只清理临时文件和空目录；还没转存的完整文件保留，避免丢数据
+                        let root = crate::sink::staging_root(
+                            meta.options.staging_dir.as_deref(),
+                            &meta.id,
+                        );
+                        crate::sink::cleanup_staging(&root);
+                    }
                 }
             }
             drop(e);
@@ -485,7 +493,13 @@ impl TaskManager {
         if meta.kind != TaskKind::Download {
             return Err("只有下载任务支持本地校验".into());
         }
+        if meta.options.save_mode == kodo_core::SaveMode::Archive {
+            return Err("打包保存的任务文件在 tar 分卷里，不支持逐个校验".into());
+        }
         let dest = PathBuf::from(meta.local_paths.first().cloned().unwrap_or_default());
+        // 先存本地再转存：还在暂存区里的文件也算已下载
+        let staging = (meta.options.save_mode == kodo_core::SaveMode::Staging)
+            .then(|| crate::sink::staging_root(meta.options.staging_dir.as_deref(), &meta.id));
         let m2 = m.clone();
         let bad = self
             .rt
@@ -496,9 +510,18 @@ impl TaskManager {
                         let Some(rel) = it.local_rel_path.as_ref() else {
                             return true;
                         };
-                        let Some(p) = join_under(&dest, Path::new(rel)) else {
+                        let Some(mut p) = join_under(&dest, Path::new(rel)) else {
                             return true;
                         };
+                        if !p.exists() {
+                            if let Some(sp) =
+                                staging.as_ref().and_then(|s| join_under(s, Path::new(rel)))
+                            {
+                                if sp.exists() {
+                                    p = sp;
+                                }
+                            }
+                        }
                         let ok = match std::fs::metadata(&p) {
                             Ok(md) => {
                                 (it.size == 0 || md.len() == it.size)
@@ -574,6 +597,9 @@ impl TaskManager {
         }
         if !meta.list_done {
             return Err("本次同步的列举尚未完成，为避免误删暂不能执行".into());
+        }
+        if meta.options.save_mode == kodo_core::SaveMode::Archive {
+            return Err("打包保存的文件在 tar 分卷里，无法单独删除".into());
         }
         let dest = PathBuf::from(meta.local_paths.first().cloned().unwrap_or_default());
         let m2 = m.clone();

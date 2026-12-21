@@ -11,6 +11,7 @@ pub mod manager;
 pub mod progress;
 mod recorder;
 mod sched;
+pub mod sink;
 pub mod upload;
 mod util;
 

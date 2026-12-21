@@ -114,6 +114,16 @@ export default {
     perfHint: "碎檔案多時提高併發效果最明顯；遇到限流會自動降併發。",
     license: "開源許可 Apache-2.0 · 參考 qiniu/kodo-browser 的互動，獨立實現。",
   },
+  save: {
+    label: "儲存方式", direct: "直接儲存", staging: "先存本機再轉存", archive: "打包儲存",
+    directHint: "檔案直接寫進儲存目錄。",
+    stagingHint: "先下載到本機硬碟，再在背景依目標磁碟能承受的速度搬過去。網路不再被慢速磁碟拖住，但搬到目標磁碟的速度仍取決於目標磁碟。",
+    archiveHint: "小檔案依序寫進幾個大的 tar 檔（大於 8 MB 的檔案仍單獨儲存），目標磁碟只做大區塊寫入，通常快很多。使用前需要先解包；不支援逐一校驗和同步刪除。",
+    stagingDir: "暫存目錄", stagingDefault: "預設：系統快取目錄", stagingLimit: "暫存區上限（GB）",
+    stagingLimitHint: "暫存區滿了，下載會先等轉存騰出空間。請確認本機硬碟有足夠的剩餘空間。",
+    volume: "每個分卷大小", volumeFat: "4 GB（相容 FAT32）",
+    live: "待轉存 {pending} 個 · 已轉存 {moved} 個 · 平均 {ms} 毫秒/個", liveFailed: "{n} 個轉存失敗",
+  },
   diag: {
     button: "速度診斷", title: "速度診斷",
     intro: "檢測儲存位置所在的磁碟和介面，分別測磁碟寫入和網路下載的速度，判斷慢在哪裡。大約需要 30 秒，只讀遠端，磁碟測試檔案測完即刪。",
