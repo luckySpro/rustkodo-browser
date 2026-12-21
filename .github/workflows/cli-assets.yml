@@ -1,0 +1,49 @@
+name: CLI assets
+
+# 为已发布的版本补传 rustkodo 命令行二进制（从该版本的标签构建）。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已发布的标签，例如 v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin, ext: "" }
+          - { os: macos-15, target: x86_64-apple-darwin, ext: "" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: ".exe" }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, ext: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+      - run: cargo build --locked --release -p kodo-cli --target ${{ matrix.target }}
+      - name: Upload to the published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.tag }}"
+          id=$(gh api "repos/${{ github.repository }}/releases/tags/$tag" --jq .id)
+          name="rustkodo-${tag#v}-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/rustkodo${{ matrix.ext }}" "$name"
+          old=$(gh api "repos/${{ github.repository }}/releases/$id/assets" --jq ".[] | select(.name==\"$name\") | .id")
+          if [ -n "$old" ]; then gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$old"; fi
+          curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+            --data-binary @"$name" \
+            "https://uploads.github.com/repos/${{ github.repository }}/releases/$id/assets?name=$name"

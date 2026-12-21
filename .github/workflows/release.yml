@@ -50,7 +50,8 @@ jobs:
         include:
           - { os: macos-15, target: aarch64-apple-darwin, args: "--target aarch64-apple-darwin" }
           - { os: macos-15, target: x86_64-apple-darwin, args: "--target x86_64-apple-darwin" }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, args: "" }
+          # 只出 NSIS 安装包：WiX(MSI) 会把发行商名中的 & 当作 XML 实体而失败
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, args: "--bundles nsis" }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, args: "" }
     runs-on: ${{ matrix.os }}
     steps:
@@ -133,7 +134,7 @@ jobs:
         run: |
           name="rustkodo-${{ inputs.version }}-${{ matrix.target }}${{ matrix.ext }}"
           cp "target/${{ matrix.target }}/release/rustkodo${{ matrix.ext }}" "$name"
-          gh release upload "v${{ inputs.version }}" "$name" --repo ${{ github.repository }} --clobber || \
+          # 按 release id 上传：同名标签可能同时存在之前失败留下的草稿，按标签名上传会传错地方
           curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
             --data-binary @"$name" \
             "https://uploads.github.com/repos/${{ github.repository }}/releases/${{ needs.prepare.outputs.release_id }}/assets?name=$name"
