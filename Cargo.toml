@@ -4,12 +4,14 @@ members = [
   "crates/kodo-core",
   "crates/kodo-client",
   "crates/kodo-mock",
+  "crates/kodo-manifest",
 
 ]
 default-members = [
   "crates/kodo-core",
   "crates/kodo-client",
   "crates/kodo-mock",
+  "crates/kodo-manifest",
 ]
 
 [workspace.package]
