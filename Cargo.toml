@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/kodo-core",
+  "crates/kodo-client",
+
+]
+default-members = [
+  "crates/kodo-core",
+  "crates/kodo-client",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["M&J Group <473276@qq.com>"]
+repository = "https://github.com/luckySpro/rustkodo-browser"
+rust-version = "1.80"
+
+[workspace.dependencies]
+kodo-core = { path = "crates/kodo-core" }
+kodo-client = { path = "crates/kodo-client" }
+kodo-manifest = { path = "crates/kodo-manifest" }
+kodo-transfer = { path = "crates/kodo-transfer" }
+kodo-mock = { path = "crates/kodo-mock" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures = "0.3"
+bytes = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2", "gzip", "multipart"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+url = "2"
+percent-encoding = "2"
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+quick-xml = { version = "0.38", features = ["serialize"] }
+tempfile = "3"
+crc32fast = "1"
+rand = "0.9"
+parking_lot = "0.12"
+async-trait = "0.1"
+csv = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
