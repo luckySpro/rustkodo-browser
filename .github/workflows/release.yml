@@ -36,6 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 清理同版本号的失败草稿（草稿不建 tag，重发同一版本时会留下多个）
+          for old in $(gh api "repos/${{ github.repository }}/releases?per_page=100" \
+              --jq '.[] | select(.draft and .tag_name == "v${{ inputs.version }}") | .id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/$old" && echo "删除旧草稿 $old"
+          done
           id=$(gh api repos/${{ github.repository }}/releases -X POST \
             -f tag_name="v${{ inputs.version }}" -f target_commitish="${{ github.sha }}" \
             -f name="RustKodo Browser v${{ inputs.version }}" -F draft=true \
@@ -93,7 +98,7 @@ jobs:
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if [ -n "$KEY" ]; then echo "args=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT";
+          if [ -n "$KEY" ]; then echo "args=--config ${{ github.workspace }}/src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT";
           else echo "::warning::未设置 TAURI_SIGNING_PRIVATE_KEY，不生成升级包"; fi
       - uses: tauri-apps/tauri-action@v0
         env:
