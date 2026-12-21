@@ -13,6 +13,8 @@ pub enum OpKind {
     /// 移动到目标目录（`to_prefix` 以 `/` 结尾）或重命名单个对象（`to_key`）
     Move { to_prefix: Option<String>, to_key: Option<String> },
     Copy { to_prefix: Option<String>, to_key: Option<String> },
+    /// 重命名单个文件或目录（目录会把其下全部对象移到新前缀）
+    Rename { to: String },
     ChangeType { storage_class: u8 },
     Restore { days: u32 },
 }
@@ -45,7 +47,12 @@ pub async fn run(app: AppHandle, client: Client, bucket: String, keys: Vec<Strin
     // 展开目录
     let mut items: Vec<(String, String)> = Vec::new(); // (key, base)
     for k in &keys {
-        let base = kodo_core::path::download_base_prefix(k);
+        // 重命名目录时以目录自身为基准，子对象整体平移到新前缀
+        let base = if matches!(op, OpKind::Rename { .. }) && k.ends_with('/') {
+            k.clone()
+        } else {
+            kodo_core::path::download_base_prefix(k)
+        };
         if k.ends_with('/') {
             let mut marker: Option<String> = None;
             loop {
@@ -91,6 +98,17 @@ pub async fn run(app: AppHandle, client: Client, bucket: String, keys: Vec<Strin
                 }
                 OpKind::Copy { to_prefix, to_key } => {
                     BatchOp::Copy { from: k.clone(), to: target_key(k, base, to_prefix, to_key) }
+                }
+                OpKind::Rename { to } => {
+                    let dest = if base == k && k.ends_with('/') {
+                        // 目录占位对象本身
+                        to.clone()
+                    } else if to.ends_with('/') {
+                        target_key(k, base, &Some(to.clone()), &None)
+                    } else {
+                        to.clone()
+                    };
+                    BatchOp::Move { from: k.clone(), to: dest }
                 }
                 OpKind::ChangeType { storage_class } => BatchOp::ChangeType { key: k.clone(), storage_class: *storage_class },
                 OpKind::Restore { days } => BatchOp::Restore { key: k.clone(), days: *days },
