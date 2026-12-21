@@ -240,6 +240,9 @@ function onOpDone() {
     <section class="browser">
       <template v-if="store.bucket">
         <header class="toolbar">
+          <select class="input bucket-select" :value="store.bucket" :aria-label="t('files.buckets')" @change="openBucket(($event.target as HTMLSelectElement).value)">
+            <option v-for="b in buckets" :key="b.name" :value="b.name">{{ b.name }}</option>
+          </select>
           <nav class="crumbs">
             <button class="crumb" @click="openPrefix('')"><Icon name="bucket" :size="14" /> {{ store.bucket }}</button>
             <template v-for="c in crumbs" :key="c.prefix">
@@ -377,6 +380,16 @@ function onOpDone() {
 .ctx button:disabled { opacity: .45; cursor: not-allowed; }
 .ctx button.danger { color: var(--danger); }
 .ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.bucket-select { display: none; width: auto; max-width: 160px; }
+@media (max-width: 760px) {
+  .files { grid-template-columns: minmax(0, 1fr); }
+  .buckets { display: none; }
+  .bucket-select { display: block; }
+  .toolbar { padding: 10px; gap: 6px; }
+  .toolbar .search { order: 10; width: 100%; }
+  .toolbar .btn:not(.icon):not(.primary) { font-size: 0; gap: 0; width: 30px; padding: 0; }
+  .crumbs { flex: 1; }
+}
 @media (max-width: 1100px) {
   .thead, .tr { grid-template-columns: 36px minmax(0, 1fr) 84px 70px; }
   .c-type, .c-time { display: none; }

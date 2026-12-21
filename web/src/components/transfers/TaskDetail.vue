@@ -225,7 +225,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <label v-if="m.kind === 'download'" class="row check"><input v-model="o.verify_hash" type="checkbox" /> {{ t("download.verify") }}</label>
       </div>
       <div class="row"><button class="btn primary" :disabled="busy" @click="saveOptions">{{ t("common.save") }}</button></div>
-      <dl class="info">
+      <dl class="meta-list">
         <dt>{{ t("transfers.from") }}</dt><dd class="mono selectable">{{ from }}</dd>
         <dt>{{ t("transfers.to") }}</dt><dd class="mono selectable">{{ to }}</dd>
         <dt>{{ t("transfers.created") }}</dt><dd class="num">{{ date(m.created_at) }}</dd>
@@ -275,7 +275,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
 .pctv { font-family: var(--font-serif); font-size: 26px; font-weight: 700; color: var(--accent); line-height: 1; }
 .big .row { align-items: baseline; flex-wrap: wrap; }
 .bar { display: flex; height: 8px; border-radius: 4px; background: var(--inset); overflow: hidden; }
-.bar i { display: block; height: 100%; transition: width .3s; }
+.bar i { display: block; position: static; height: 100%; border-radius: 0; transition: width .3s; }
 .bar .done { background: var(--accent); }
 .bar .skip { background: color-mix(in srgb, var(--accent) 45%, var(--inset)); }
 .bar .fail { background: var(--danger); }
@@ -308,9 +308,9 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
 .opts .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px 20px; }
 .check { gap: 8px; font-size: 12px; }
 input[type="range"] { accent-color: var(--accent); }
-.info { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 6px 12px; font-size: 12px; margin: 8px 0 0; }
-.info dt { color: var(--text-3); }
-.info dd { margin: 0; overflow-wrap: anywhere; }
+.meta-list { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 6px 12px; font-size: 12px; margin: 8px 0 0; }
+.meta-list dt { color: var(--text-3); }
+.meta-list dd { margin: 0; overflow-wrap: anywhere; }
 .p { margin: 0; }
 @media (max-width: 900px) {
   .back { display: inline-flex; }

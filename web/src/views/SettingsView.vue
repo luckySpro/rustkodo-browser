@@ -208,7 +208,7 @@ const swatch: Record<string, string> = { cangl: "#2E5D4A", zhuqiang: "#C41E3A", 
           <Icon :name="update.state === 'up_to_date' ? 'check' : 'alert'" :size="15" />
           <span>{{ update.state === "up_to_date" ? t("settings.upToDate") : update.state === "unknown" ? t("settings.updateUnknown") + (update.error ? ` (${update.error})` : "") : t("settings.updateAvailable", { v: update.latest }) }}</span>
         </div>
-        <dl class="info card">
+        <dl class="meta-list card">
           <dt>{{ t("settings.version") }}</dt><dd class="num">{{ info?.version }} · {{ info?.os }} / {{ info?.arch }}</dd>
           <dt>{{ t("settings.dataDir") }}</dt><dd class="mono selectable">{{ info?.data_dir }}</dd>
         </dl>
@@ -263,9 +263,9 @@ input[type="range"] { accent-color: var(--accent); }
 .lang { max-width: 240px; }
 .about { flex-direction: row; align-items: center; gap: 14px; }
 .serif { font-family: var(--font-serif); font-size: 16px; }
-.info { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px 12px; padding: 14px 16px; margin: 0; font-size: 12px; }
-.info dt { color: var(--text-3); }
-.info dd { margin: 0; overflow-wrap: anywhere; }
+.meta-list { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px 12px; padding: 14px 16px; margin: 0; font-size: 12px; }
+.meta-list dt { color: var(--text-3); }
+.meta-list dd { margin: 0; overflow-wrap: anywhere; }
 .savebar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 12px 0 16px; background: var(--bg); border-top: 1px solid var(--line); max-width: 820px; margin-top: auto; }
 @media (max-width: 760px) {
   .sv { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }

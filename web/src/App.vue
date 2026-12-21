@@ -104,4 +104,12 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .mi { display: flex; gap: 8px; align-items: center; padding: 7px 8px; border: 0; background: none; border-radius: 6px; cursor: pointer; text-align: left; color: var(--text); text-decoration: none; min-width: 0; }
 .mi:hover { background: var(--inset); }
 .main { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .side { order: 2; flex-direction: row; padding: 6px 8px; border-right: 0; border-top: 1px solid var(--line); }
+  .brand, .speed, .spacer, .account { display: none; }
+  nav { flex-direction: row; flex: 1; justify-content: space-around; }
+  .nav { flex-direction: column; gap: 2px; font-size: 11px; padding: 6px 12px; position: relative; }
+  .badge { position: absolute; top: 0; right: 2px; }
+}
 </style>
