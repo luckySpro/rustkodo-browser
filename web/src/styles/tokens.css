@@ -1,0 +1,54 @@
+/* 鉴色：中国传统色设计令牌（原色 → 语义色）。页面与组件只使用语义色。 */
+:root {
+  --bg: #F8F4ED;          /* 汉白玉 */
+  --surface: #FFFEF8;     /* 象牙白 */
+  --inset: #F5F0E6;       /* 米白 */
+  --line: #DAD4CB;        /* 浅灰 */
+  --line-strong: #BBB5AC; /* 铅灰 */
+  --text: #1D1B1C;        /* 墨色 */
+  --text-2: #3B3A3E;      /* 松烟墨 */
+  --text-3: #424B50;      /* 鸦青 */
+  --accent: #2E5D4A;      /* 苍筤 */
+  --accent-soft: #EEF7F2; /* 月白 */
+  --on-accent: #FFFEF8;   /* 象牙白 */
+  --ok: #2E5D4A; --ok-bg: #EEF7F2;
+  --warn: #806332; --warn-bg: #F9F4DC;       /* 苍黄 / 乳白 */
+  --danger: #9E2F2F; --danger-bg: #F2CAC9;   /* 汉绣红 / 淡绯 */
+  --info: #2A3C5C; --info-bg: #E6F2FF;       /* 黛蓝 / 东方既白 */
+  --shadow: 0 1px 2px rgba(29, 27, 28, .06), 0 4px 16px rgba(29, 27, 28, .06);
+  --radius: 10px;
+  --radius-sm: 6px;
+  --font-sans: "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #1A1A1A;          /* 玄色 */
+  --surface: #2E2E2E;     /* 墨韵黑 */
+  --inset: #3B3A3E;       /* 松烟墨 */
+  --line: #867E76;        /* 瓦灰 */
+  --line-strong: #A49C93; /* 中灰 */
+  --text: #F8F4ED;        /* 汉白玉 */
+  --text-2: #E4DFD7;      /* 珍珠灰 */
+  --text-3: #BBB5AC;      /* 铅灰 */
+  --accent: #7BC092;      /* 梅子青 */
+  --accent-soft: #1A3B2E; /* 墨绿 */
+  --on-accent: #1A1A1A;   /* 玄色 */
+  --ok: #7BC092; --ok-bg: #1A3B2E;
+  --warn: #F8C471; --warn-bg: #4D4030;       /* 缃绮 / 淡松烟 */
+  --danger: #F2B9B2; --danger-bg: #481E1C;   /* 粉红 / 豆沙 */
+  --info: #C3D7DF; --info-bg: #1A3A5F;       /* 井天蓝 / 青黛 */
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+:root[data-accent="zhuqiang"] { --accent: #C41E3A; --accent-soft: #FEDBE1; }
+:root[data-theme="dark"][data-accent="zhuqiang"] { --accent: #EF82A0; --accent-soft: #481E1C; }
+:root[data-accent="daiqing"] { --accent: #2A475F; --accent-soft: #D8E3E7; }
+:root[data-theme="dark"][data-accent="daiqing"] { --accent: #8ABCD1; --accent-soft: #1A3A5F; }
+:root[data-accent="dianqing"] { --accent: #1661AB; --accent-soft: #E6F2FF; }
+:root[data-theme="dark"][data-accent="dianqing"] { --accent: #63BBD0; --accent-soft: #1A3E72; }
+:root[data-accent="jiangzi"] { --accent: #8E354A; --accent-soft: #F2CAC9; }
+:root[data-theme="dark"][data-accent="jiangzi"] { --accent: #F7B7C5; --accent-soft: #310F1B; }
+:root[data-accent="canghuang"] { --accent: #806332; --accent-soft: #F9F4DC; }
+:root[data-theme="dark"][data-accent="canghuang"] { --accent: #C3B787; --accent-soft: #4D4030; }

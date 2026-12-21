@@ -1,0 +1,20 @@
+[package]
+name = "kodo-manifest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "任务清单库（SQLite WAL）：批量写、分页、增量、导入导出"
+
+[dependencies]
+kodo-core.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+csv.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

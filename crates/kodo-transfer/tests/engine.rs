@@ -1,0 +1,492 @@
+//! 引擎对 Mock Kodo 的端到端测试：并行下载、故障恢复、暂停续传、增量同步、同步删除、上传。
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use kodo_client::{Client, ClientConfig, Credentials};
+use kodo_core::{ItemState, TaskStatus, TransferOptions};
+use kodo_mock::MockServer;
+use kodo_transfer::manager::{NewDownload, NewUpload, TaskEvent};
+use kodo_transfer::{RunResult, TaskManager};
+
+fn provider(base: &str) -> kodo_transfer::ClientProvider {
+    let base = base.to_string();
+    Arc::new(move |_profile: &str| {
+        Client::new(
+            ClientConfig {
+                uc_url: base.clone(),
+                ..Default::default()
+            },
+            Credentials::new("ak", "sk"),
+        )
+        .map_err(|e| e.to_string())
+    })
+}
+
+fn opts(m: &MockServer, bucket: &str) -> TransferOptions {
+    TransferOptions {
+        domain: Some(m.domain(bucket)),
+        multipart_threshold: 1024 * 1024,
+        part_size: 1024 * 1024,
+        concurrency: 16,
+        max_concurrency: 64,
+        max_attempts: 8,
+        verify_hash: true,
+        ..Default::default()
+    }
+}
+
+async fn wait_finished(
+    mgr: &Arc<TaskManager>,
+    rx: &mut tokio::sync::broadcast::Receiver<TaskEvent>,
+    id: &str,
+) -> RunResult {
+    let _ = mgr;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(120), rx.recv())
+            .await
+            .expect("任务超时")
+        {
+            Ok(TaskEvent::Finished { id: fid, result }) if fid == id => return result,
+            Ok(_) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+fn read(p: &Path) -> Vec<u8> {
+    std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn download_tree_small_and_large_with_faults() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state.generate(
+        "b",
+        (0..600).map(|i| {
+            (
+                format!("root/d{}/s{}/f{i}.txt", i % 7, i % 3),
+                1000 + i as u64,
+            )
+        }),
+    );
+    m.state.generate(
+        "b",
+        [
+            ("root/big1.bin".to_string(), 5 * 1024 * 1024 + 123),
+            ("root/big2.bin".to_string(), 3 * 1024 * 1024),
+        ],
+    );
+    m.state.generate("b", [("other/x.txt".to_string(), 10)]);
+    {
+        let mut f = m.state.faults.write();
+        f.download_fail_rate = 0.08;
+        f.truncate_rate = 0.05;
+        f.list_fail_rate = 0.05;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("out");
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["root/".into()],
+                dest: dest.to_string_lossy().into(),
+                options: opts(&m, "b"),
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    let r = wait_finished(&mgr, &mut rx, &id).await;
+    assert_eq!(
+        r,
+        RunResult::Completed { failed: 0 },
+        "{:?}",
+        mgr.error_groups(&id)
+    );
+    let s = mgr.summary(&id).unwrap();
+    assert_eq!(s.counts.done, 602);
+    assert_eq!(s.meta.status, TaskStatus::Completed);
+    // 选中 root/ → 本地保留 root 目录名
+    assert_eq!(
+        read(&dest.join("root/d3/s0/f3.txt")),
+        m.state.content("b", "root/d3/s0/f3.txt").unwrap().to_vec()
+    );
+    assert_eq!(
+        read(&dest.join("root/big1.bin")),
+        m.state.content("b", "root/big1.bin").unwrap().to_vec()
+    );
+    assert!(!dest.join("other").exists());
+    assert!(!dest.join("root/big1.bin.kodotmp").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pause_resume_and_incremental_sync_with_delete() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state
+        .generate("b", (0..400).map(|i| (format!("data/f{i:04}"), 2048)));
+    m.state.faults.write().latency_ms = 5;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("out");
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let mut o = opts(&m, "b");
+    o.concurrency = 4;
+    o.max_concurrency = 4;
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["data/".into()],
+                dest: dest.to_string_lossy().into(),
+                options: o,
+                name: Some("增量".into()),
+            },
+            true,
+        )
+        .unwrap();
+    // 运行一会儿后暂停
+    loop {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if mgr.summary(&id).unwrap().counts.done >= 50 {
+            break;
+        }
+    }
+    mgr.pause(&id).unwrap();
+    assert_eq!(wait_finished(&mgr, &mut rx, &id).await, RunResult::Paused);
+    let s = mgr.summary(&id).unwrap();
+    assert_eq!(s.counts.running, 0);
+    assert!(s.counts.done >= 50 && s.counts.done < 400);
+    let calls_before = m.state.stats.download_calls.load(Ordering::Relaxed);
+
+    m.state.faults.write().latency_ms = 0;
+    mgr.start(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    let calls_after = m.state.stats.download_calls.load(Ordering::Relaxed);
+    // 已完成的不会重下（允许少量被中断的文件重新开始）
+    assert!(
+        calls_after - calls_before <= 400 - s.counts.done + 8,
+        "多余请求 {}",
+        calls_after - calls_before
+    );
+    assert_eq!(mgr.summary(&id).unwrap().counts.done, 400);
+
+    // 远端变化：新增 10、修改 5、删除 3
+    m.state
+        .generate("b", (0..10).map(|i| (format!("data/new{i}"), 100)));
+    for i in 0..5 {
+        m.state
+            .put("b", &format!("data/f{i:04}"), Bytes::from(vec![9u8; 3000]));
+    }
+    for i in 100..103 {
+        m.state.delete("b", &format!("data/f{i:04}"));
+    }
+    let calls_before = m.state.stats.download_calls.load(Ordering::Relaxed);
+    mgr.sync(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    let calls = m.state.stats.download_calls.load(Ordering::Relaxed) - calls_before;
+    assert_eq!(calls, 15, "增量只应下载 15 个文件");
+    let c = mgr.summary(&id).unwrap().counts;
+    assert_eq!(c.remote_deleted, 3);
+    assert_eq!(read(&dest.join("data/f0001")), vec![9u8; 3000]);
+    assert!(dest.join("data/f0100").exists(), "默认只标记，不删本地");
+
+    let deleted = mgr.delete_local_for_remote_deleted(&id).await.unwrap();
+    assert_eq!(deleted, 3);
+    assert!(!dest.join("data/f0100").exists());
+    assert_eq!(mgr.summary(&id).unwrap().counts.remote_deleted, 0);
+
+    // 本地文件被误删 → 校验后补回
+    std::fs::remove_file(dest.join("data/f0200")).unwrap();
+    assert_eq!(mgr.verify_local(&id, false).await.unwrap(), 1);
+    mgr.start(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert!(dest.join("data/f0200").exists());
+
+    // 内容被篡改但大小不变 → 严格校验发现并重新下载正确内容（真机测试发现的问题）
+    let good = read(&dest.join("data/f0300"));
+    let mut bad = good.clone();
+    bad[0] ^= 0xff;
+    std::fs::write(dest.join("data/f0300"), &bad).unwrap();
+    assert_eq!(
+        mgr.verify_local(&id, false).await.unwrap(),
+        0,
+        "普通校验只看大小"
+    );
+    assert_eq!(mgr.verify_local(&id, true).await.unwrap(), 1);
+    mgr.start(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert_eq!(read(&dest.join("data/f0300")), good);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn adaptive_concurrency_under_throttling() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state
+        .generate("b", (0..300).map(|i| (format!("t/f{i}"), 512)));
+    {
+        let mut f = m.state.faults.write();
+        f.max_inflight_downloads = 6;
+        f.latency_ms = 10;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let mut o = opts(&m, "b");
+    o.concurrency = 64;
+    o.max_concurrency = 64;
+    o.max_attempts = 20;
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["t/".into()],
+                dest: dir.path().join("o").to_string_lossy().into(),
+                options: o,
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert!(m.state.stats.throttled.load(Ordering::Relaxed) > 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn key_list_import_and_missing_keys() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state
+        .generate("b", (0..20).map(|i| (format!("k/{i}"), 64)));
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("keys.txt");
+    std::fs::write(&list, "k/1\nk/2\nk/3\nk/missing\n").unwrap();
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let id = mgr
+        .create_download_from_list(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec![],
+                dest: dir.path().join("o").to_string_lossy().into(),
+                options: opts(&m, "b"),
+                name: None,
+            },
+            &list,
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 1 }
+    );
+    let groups = mgr.error_groups(&id).unwrap();
+    assert_eq!(groups[0].code, "not_found");
+    assert!(dir.path().join("o/k/2").exists());
+    let failed = mgr
+        .page(
+            &id,
+            &kodo_manifest::PageQuery {
+                state: Some(ItemState::Failed),
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(failed.items[0].key, "k/missing");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upload_directory_then_incremental() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state.create_bucket("b");
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("photos");
+    for i in 0..50 {
+        let p = src.join(format!("d{}/p{i}.jpg", i % 4));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![i as u8; 100 + i]).unwrap();
+    }
+    std::fs::write(src.join("big.raw"), vec![7u8; 5 * 1024 * 1024 + 7]).unwrap();
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let mut o = opts(&m, "b");
+    o.overwrite = kodo_core::OverwritePolicy::Always;
+    o.multipart_threshold = 4 * 1024 * 1024;
+    let id = mgr
+        .create_upload(
+            NewUpload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                local_paths: vec![src.to_string_lossy().into()],
+                remote_prefix: "backup/".into(),
+                options: o,
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert_eq!(m.state.object_count("b"), 51);
+    assert_eq!(
+        m.state
+            .content("b", "backup/photos/d1/p5.jpg")
+            .unwrap()
+            .to_vec(),
+        vec![5u8; 105]
+    );
+    assert_eq!(
+        m.state.content("b", "backup/photos/big.raw").unwrap().len(),
+        5 * 1024 * 1024 + 7
+    );
+
+    // 修改一个文件、新增一个文件，增量只上传两个
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(src.join("d0/p0.jpg"), b"changed!").unwrap();
+    std::fs::write(src.join("new.txt"), b"new").unwrap();
+    let before = m.state.stats.upload_calls.load(Ordering::Relaxed);
+    mgr.sync(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert_eq!(
+        m.state.stats.upload_calls.load(Ordering::Relaxed) - before,
+        2
+    );
+    assert_eq!(
+        &m.state.content("b", "backup/photos/d0/p0.jpg").unwrap()[..],
+        b"changed!"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resume_after_restart_reopens_manifests() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state
+        .generate("b", (0..200).map(|i| (format!("r/f{i}"), 1024)));
+    m.state.faults.write().latency_ms = 10;
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = dir.path().join("tasks");
+    let id;
+    {
+        let mgr = TaskManager::open(&tasks, provider(&m.base_url), false).unwrap();
+        let mut o = opts(&m, "b");
+        o.concurrency = 2;
+        o.max_concurrency = 2;
+        id = mgr
+            .create_download(
+                NewDownload {
+                    profile_id: "p".into(),
+                    bucket: "b".into(),
+                    region: String::new(),
+                    keys: vec!["r/".into()],
+                    dest: dir.path().join("o").to_string_lossy().into(),
+                    options: o,
+                    name: None,
+                },
+                true,
+            )
+            .unwrap();
+        loop {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            if mgr.summary(&id).unwrap().counts.done >= 20 {
+                break;
+            }
+        }
+        // 模拟进程被杀：不暂停直接丢弃（后台任务随测试运行时继续，但清单状态仍为 running）
+        mgr.pause(&id).unwrap();
+        mgr.wait_idle(&id).await;
+        let mf = kodo_manifest::Manifest::open(&tasks.join(format!("{id}.sqlite"))).unwrap();
+        mf.update_meta(|x| x.status = TaskStatus::Running).unwrap();
+    }
+    m.state.faults.write().latency_ms = 0;
+    let mgr = TaskManager::open(&tasks, provider(&m.base_url), true).unwrap();
+    let mut rx = mgr.subscribe();
+    mgr.kick();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert_eq!(mgr.summary(&id).unwrap().counts.done, 200);
+}
+
+/// 回归：GUI 的同步命令在没有 tokio 上下文的主线程上创建并启动任务，曾因 `tokio::spawn` 直接 panic 退出。
+#[test]
+fn create_and_start_from_non_runtime_thread() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (m, mgr) = rt.block_on(async {
+        let m = MockServer::start("ak", "sk").await.unwrap();
+        m.state.generate(
+            "b",
+            (0..50).map(|i| (format!("d/f{i}.txt"), 100 + i as u64)),
+        );
+        let mgr =
+            TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+        (m, mgr)
+    });
+    let mut rx = mgr.subscribe();
+    let dest = dir.path().join("out");
+    // 以下调用发生在普通线程（测试主线程），不在运行时内
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["d/".into()],
+                dest: dest.to_string_lossy().into(),
+                // 不指定域名：mock 区域没有 S3 端点，引擎应自动改用空间绑定的域名
+                options: TransferOptions {
+                    domain: None,
+                    ..opts(&m, "b")
+                },
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    let r = rt.block_on(wait_finished(&mgr, &mut rx, &id));
+    assert!(matches!(r, RunResult::Completed { failed: 0 }), "{r:?}");
+    assert_eq!(std::fs::read_dir(dest.join("d")).unwrap().count(), 50);
+    let _ = mgr.sync(&id);
+    let r = rt.block_on(wait_finished(&mgr, &mut rx, &id));
+    assert!(matches!(r, RunResult::Completed { .. }), "{r:?}");
+}

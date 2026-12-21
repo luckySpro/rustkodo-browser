@@ -1,0 +1,24 @@
+[package]
+name = "kodo-mock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "本地 Mock Kodo 服务：用于集成测试、故障注入与百万级压测"
+
+[dependencies]
+kodo-core.workspace = true
+kodo-client.workspace = true
+axum = { workspace = true, features = ["multipart"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+base64.workspace = true
+url.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+futures.workspace = true
