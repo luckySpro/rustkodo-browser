@@ -49,7 +49,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI5MTExQTdCRkFDMTMxRkYKUldUL01jSDZleG9SS1Nndkl3d2ZUUFVBaURMc2xKU2pRVGY5dmx1Y281dVoyblRTMTFTZklIWW8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA2MzJBMUQ2M0Q2NDQxRUMKUldUc1FXUTkxcUV5QnZMd0txZXFJVXJ0bmdKZ2c1UTB4RExMczVOMjMvVlMvMWR3MzlQWU5qZkUK",
       "endpoints": [
         "https://github.com/luckySpro/rustkodo-browser/releases/latest/download/latest.json"
       ],
