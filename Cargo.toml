@@ -3,11 +3,13 @@ resolver = "2"
 members = [
   "crates/kodo-core",
   "crates/kodo-client",
+  "crates/kodo-mock",
 
 ]
 default-members = [
   "crates/kodo-core",
   "crates/kodo-client",
+  "crates/kodo-mock",
 ]
 
 [workspace.package]

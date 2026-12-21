@@ -7,7 +7,7 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 progress="docs/v1/PROGRESS.md"
 echo "| $(date -u '+%Y-%m-%d %H:%M') | $1 | $2 | $3 |" >> "$progress"
 git add -A
-git commit -m "checkpoint($1): $2" -m "下一步: $3"
+git commit -m "checkpoint($1): $2" -m "下一步: $3" ${CHECKPOINT_TRAILER:+-m "$CHECKPOINT_TRAILER"}
 for i in 1 2 3; do
   if git push -u origin "$branch"; then break; fi
   [ $i -eq 3 ] && { echo "推送失败，只保存在本地" >&2; exit 1; }
