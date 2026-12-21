@@ -7,6 +7,7 @@ members = [
   "crates/kodo-manifest",
   "crates/kodo-transfer",
   "crates/kodo-cli",
+  "src-tauri",
 
 ]
 default-members = [
