@@ -159,6 +159,13 @@ enum Cmd {
         #[arg(long)]
         strict: bool,
     },
+    /// 速度诊断：目标盘类型与 USB 版本、磁盘写入测速、网络下载测速，判断瓶颈
+    Diag {
+        id: String,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// 失败的条目重试
     Retry { id: String },
     /// 导出清单 CSV
@@ -197,6 +204,80 @@ fn make_client(c: &Conn) -> Result<Client> {
         c.sk.clone()
             .ok_or_else(|| anyhow!("缺少 SecretKey（--sk 或环境变量 RUSTKODO_SK）"))?;
     Ok(Client::new(client_config(c), Credentials::new(ak, sk))?)
+}
+
+fn print_diag(r: &kodo_transfer::diag::DiagReport) {
+    let d = &r.disk;
+    let o = |v: &Option<String>| v.clone().unwrap_or_else(|| "—".into());
+    let b = |v: Option<bool>, y: &str, n: &str| match v {
+        Some(true) => y.to_string(),
+        Some(false) => n.to_string(),
+        None => "—".into(),
+    };
+    println!("== 目标盘 ==");
+    println!("保存位置  {}", d.path);
+    println!("型号      {}", o(&d.model));
+    println!("文件系统  {}", o(&d.filesystem));
+    println!(
+        "连接方式  {}  ({})",
+        o(&d.bus),
+        b(d.external, "外接", "内置")
+    );
+    println!("介质      {}", b(d.solid_state, "SSD", "HDD"));
+    if d.external == Some(true) {
+        println!(
+            "USB 版本  {}{}",
+            d.usb_version
+                .clone()
+                .or(d.usb_speed_raw.clone())
+                .unwrap_or_else(|| "—".into()),
+            d.link_limit_mb
+                .map(|m| format!("，接口上限约 {m} MB/s"))
+                .unwrap_or_default()
+        );
+    }
+    for n in &d.notes {
+        println!("  · {n}");
+    }
+    println!("== 磁盘写入 ==");
+    match &r.disk_bench {
+        Some(x) => {
+            println!(
+                "小文件（每个 {} KB）  {} 个/秒",
+                x.small_file_kb, x.small_files_per_sec
+            );
+            println!("顺序写入              {} MB/s", x.seq_mb_per_sec);
+        }
+        None => println!("失败：{}", r.disk_error.clone().unwrap_or_default()),
+    }
+    println!(
+        "== 网络下载（{} 个样本，平均 {} KB）==",
+        r.sample_files, r.sample_avg_kb
+    );
+    for n in &r.net {
+        println!(
+            "{:<36} {:>8} 个/秒 {:>8} MB/s {:>8} 毫秒/个{}",
+            n.label,
+            n.files_per_sec,
+            n.mb_per_sec,
+            n.avg_ms,
+            if n.errors > 0 {
+                format!("  失败 {}", n.errors)
+            } else {
+                String::new()
+            }
+        );
+        if n.files == 0 {
+            if let Some(e) = &n.first_error {
+                println!("    {e}");
+            }
+        }
+    }
+    println!("== 结论 ==");
+    println!("{}", r.verdict);
+    for t in &r.tips {
+        println!("  · {t}");
+    }
 }
 
 fn human(n: u64) -> String {
@@ -434,6 +515,15 @@ async fn main() -> Result<()> {
                 }
             }
             finish(r)?;
+        }
+        Cmd::Diag { id, json } => {
+            eprintln!("正在检测磁盘、测试写入和下载速度（约 30 秒）…");
+            let r = mgr.diagnose(&id).await.map_err(|e| anyhow!(e))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print_diag(&r);
+            }
         }
         Cmd::Verify { id, strict } => {
             let n = mgr

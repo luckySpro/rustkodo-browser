@@ -5,7 +5,7 @@ import type {
 
 const now = Date.now();
 const opts: TransferOptions = {
-  concurrency: 32, max_concurrency: 128, list_concurrency: 8, multipart_threshold: 16 << 20, part_size: 8 << 20,
+  concurrency: 64, max_concurrency: 512, list_concurrency: 16, multipart_threshold: 16 << 20, part_size: 8 << 20,
   part_concurrency: 6, large_file_slots: 4, speed_limit: 0, overwrite: "skip_same", verify_hash: false, max_attempts: 5,
   skip_empty_dirs: true, domain: null, storage_class: null,
 };
@@ -82,7 +82,7 @@ function tasks(): TaskSummary[] {
       counts: counts({ done, running: running ? 128 : 0, pending: running ? 1_000_000 - done - 128 - 37 : 0, failed: 37, skipped: 1204, bytes_total: 512e9, bytes_done: done * 512_000 }),
       progress: running ? {
         bytes_per_sec: 86_500_000 + (tick % 5) * 3_000_000, files_per_sec: 1320 + (tick % 7) * 40, session_bytes: 38e9,
-        session_files: done - 400_000, listing: done <= 700_000, listed_objects: Math.min(1_000_000, 800_000 + tick * 9000), active: 124, concurrency: 128,
+        session_files: done - 400_000, listing: done <= 700_000, listed_objects: Math.min(1_000_000, 800_000 + tick * 9000), active: 412, concurrency: 512, avg_net_ms: 186.4, avg_disk_ms: 41.7, disk_waiting: 168,
         current: [
           ["photos/2024/raw/DSC_08812.NEF", 21_000_000, 48_000_000],
           ["photos/2024/IMG_20240611_093012.jpg", 1_200_000, 2_400_000],
@@ -170,6 +170,28 @@ export async function demoInvoke(cmd: string, a: Record<string, any>): Promise<u
       { code: "disk_full", count: 4, sample: "本地文件错误: No space left on device" },
     ];
     case "task_verify": return 3;
+    case "task_diagnose":
+      await new Promise((r) => setTimeout(r, 400));
+      return {
+        disk: {
+          path: "/Volumes/Backup/photos", mount_point: "/Volumes/Backup", device: "/dev/disk4s2", model: "Samsung Portable SSD T7",
+          filesystem: "ExFAT", bus: "USB", external: true, solid_state: true, usb_speed_raw: "Up to 480 Mb/s",
+          usb_version: "USB 2.0（480 Mb/s）", link_limit_mb: 35, total_bytes: 1_000_204_886_016, free_bytes: 612_400_000_000, notes: [],
+        },
+        disk_bench: { small_files: 312, small_file_kb: 48, small_files_per_sec: 38.6, seq_mb: 256, seq_mb_per_sec: 34.1 },
+        net: [
+          { label: "七牛源站（S3 端点）", host: "photos.s3.cn-east-1.qiniucs.com", files: 600, errors: 0, bytes: 29_491_200, secs: 1.9, files_per_sec: 315.8, mb_per_sec: 14.8, avg_ms: 162.3 },
+          { label: "绑定域名 cdn.example.com", host: "cdn.example.com", files: 600, errors: 0, bytes: 29_491_200, secs: 1.4, files_per_sec: 428.6, mb_per_sec: 20.1, avg_ms: 118.9 },
+        ],
+        bottleneck: "disk",
+        verdict: "瓶颈在磁盘：目标盘每秒只能写入约 39 个文件，网络每秒能下载约 429 个。",
+        tips: [
+          "目标盘接在 USB 2.0（480 Mb/s） 上，理论上限约 35 MB/s。换到 USB 3 接口（蓝色或标 SS 的口）并使用 USB 3 数据线。",
+          "目标盘是 ExFAT，这类文件系统在同一个文件夹里放几万个文件时，每新建一个文件都要扫描目录，越下越慢。可以先下到内置硬盘再整体拷过去，或把移动硬盘格式化成 APFS（仅 Mac 使用时）。",
+          "绑定域名 cdn.example.com 比七牛源站快 36%：可在任务选项的“下载域名”里填它（走 CDN 可能产生 CDN 流量费用）。",
+        ],
+        sample_files: 600, sample_avg_kb: 48,
+      };
     case "task_retry_failed": return 37;
     case "task_export": return 1000;
     case "task_delete_remote_deleted": return a.expected;
