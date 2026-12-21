@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use kodo_client::ClientError;
 use kodo_core::path::{join_under, key_to_relative, temp_path};
 use kodo_core::qetag::{self, Qetag};
-use kodo_core::{OverwritePolicy, TaskStatus, TransferOptions};
+use kodo_core::{OverwritePolicy, SaveMode, TaskStatus, TransferOptions};
 use kodo_manifest::{Item, Outcome};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt, BufWriter};
 use tokio::sync::{mpsc, Semaphore};
@@ -19,6 +19,7 @@ use crate::limiter::Aimd;
 use crate::listing::{run_remote_listing, ListOutcome};
 use crate::recorder::Recorder;
 use crate::sched::pool;
+use crate::sink::{archive_prefix, staging_root, ArchiveWriter, Stager};
 use crate::util::{backoff, replace_file, DirCache, TransferError};
 use crate::{RunContext, RunResult};
 
@@ -33,7 +34,12 @@ const DISK_WRITERS: usize = 32;
 struct Shared {
     ctx: RunContext,
     opts: TransferOptions,
+    /// 下载写入的目录：直接保存时就是目标目录，先存本地再转存时是暂存目录。
     dest: PathBuf,
+    /// 用户选择的目标目录。
+    final_dest: PathBuf,
+    stage: Option<Arc<Stager>>,
+    archive: Option<Arc<ArchiveWriter>>,
     base: String,
     bucket: String,
     dirs: DirCache,
@@ -95,11 +101,47 @@ pub async fn run(ctx: RunContext) -> RunResult {
         m.last_error = None;
     });
 
+    let (write_dest, stage, archive) = match opts.save_mode {
+        SaveMode::Direct => (dest.clone(), None, None),
+        SaveMode::Staging => {
+            let root = staging_root(opts.staging_dir.as_deref(), &meta.id);
+            match Stager::start(
+                root.clone(),
+                dest.clone(),
+                opts.staging_limit_mb,
+                ctx.progress.clone(),
+                ctx.cancel.clone(),
+            ) {
+                Ok(st) => (root, Some(st), None),
+                Err(e) => {
+                    let message = format!("无法创建暂存目录 {}: {e}", root.display());
+                    let _ = ctx.manifest.update_meta(|m| {
+                        m.status = TaskStatus::Error;
+                        m.last_error = Some(message.clone());
+                    });
+                    return RunResult::Error { message };
+                }
+            }
+        }
+        SaveMode::Archive => {
+            let w = ArchiveWriter::start(
+                dest.clone(),
+                archive_prefix(&meta.bucket, &meta.id),
+                opts.archive_volume_mb,
+                ctx.progress.clone(),
+            );
+            (dest.clone(), None, Some(w))
+        }
+    };
+
     let recorder = Recorder::start(ctx.manifest.clone(), opts.max_attempts);
     let shared = Arc::new(Shared {
         ctx: ctx.clone(),
         opts: opts.clone(),
-        dest,
+        dest: write_dest,
+        final_dest: dest,
+        stage: stage.clone(),
+        archive: archive.clone(),
         base: meta.remote_base.clone(),
         bucket: meta.bucket.clone(),
         dirs: DirCache::default(),
@@ -175,6 +217,16 @@ pub async fn run(ctx: RunContext) -> RunResult {
     );
     tokio::join!(small, large);
     progress_conc.abort();
+    // 先存本地再转存：等暂存区搬空（暂停时立即返回，剩下的下次接着搬）
+    if let Some(st) = &stage {
+        st.finish().await;
+    }
+    let mut archive_error = None;
+    if let Some(w) = &archive {
+        if let Err(e) = w.finish().await {
+            archive_error = Some(format!("关闭打包文件失败: {e}"));
+        }
+    }
 
     let list_result = list_handle
         .await
@@ -184,7 +236,28 @@ pub async fn run(ctx: RunContext) -> RunResult {
     let _ = ctx.manifest.recover_running();
     let _ = ctx.manifest.checkpoint();
 
-    finalize(&ctx, list_result)
+    let result = finalize(&ctx, list_result);
+    if !matches!(result, RunResult::Completed { .. }) {
+        return result;
+    }
+    let p = &ctx.progress;
+    let move_failed = p.move_failed.load(Ordering::Relaxed);
+    let message = if move_failed > 0 {
+        let why = p.move_error.lock().clone().unwrap_or_default();
+        Some(format!(
+            "{move_failed} 个文件转存到目标目录失败（{why}），仍在暂存目录里，继续任务会重新转存"
+        ))
+    } else {
+        archive_error
+    };
+    if let Some(message) = message {
+        let _ = ctx.manifest.update_meta(|m| {
+            m.status = TaskStatus::Error;
+            m.last_error = Some(message.clone());
+        });
+        return RunResult::Error { message };
+    }
+    result
 }
 
 pub(crate) fn finalize(ctx: &RunContext, list_result: ListOutcome) -> RunResult {
@@ -225,7 +298,9 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
             reason: "directory",
         };
     };
-    let Some(final_path) = join_under(&sh.dest, &rel) else {
+    let (Some(final_path), Some(real_path)) =
+        (join_under(&sh.dest, &rel), join_under(&sh.final_dest, &rel))
+    else {
         return Outcome::Failed {
             id,
             code: "invalid".into(),
@@ -234,9 +309,16 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
         };
     };
     let rel_str = rel.to_string_lossy().into_owned();
+    // 打包保存：小文件进 tar，不在目标盘上建目录和文件
+    let to_archive = sh.archive.is_some() && !large && item.size <= BUFFERED_MAX;
 
-    // 已存在文件处理
-    if let Ok(md) = tokio::fs::metadata(&final_path).await {
+    // 已存在文件处理（看用户的目标目录）
+    let existing = if to_archive {
+        None
+    } else {
+        tokio::fs::metadata(&real_path).await.ok()
+    };
+    if let Some(md) = existing {
         if md.is_file() {
             match sh.opts.overwrite {
                 OverwritePolicy::Never => {
@@ -247,7 +329,7 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
                 }
                 OverwritePolicy::SkipSame if item.size > 0 && md.len() == item.size => {
                     let same = if sh.opts.verify_hash && qetag::looks_like_qetag(&item.etag) {
-                        let p = final_path.clone();
+                        let p = real_path.clone();
                         tokio::task::spawn_blocking(move || qetag::of_file(&p))
                             .await
                             .ok()
@@ -265,7 +347,7 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
             }
         }
     }
-    if let Some(parent) = final_path.parent() {
+    if let Some(parent) = final_path.parent().filter(|_| !to_archive) {
         if let Err(e) = sh.dirs.ensure(parent).await {
             let te = TransferError::Io(e);
             return Outcome::Failed {
@@ -277,13 +359,31 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
         }
     }
 
+    // 先存本地再转存：暂存区积压太多时在这里等转存腾出空间
+    let staged_kb = match &sh.stage {
+        Some(st) => st.reserve(item.size).await,
+        None => 0,
+    };
+    if sh.ctx.cancel.is_cancelled() {
+        if let Some(st) = &sh.stage {
+            st.release(staged_kb);
+        }
+        return Outcome::Requeue { id };
+    }
+
     sh.ctx.progress.track_start(&item.key, item.size);
     let mut attempt = 0u32;
     let result = loop {
-        let r = if large {
-            download_large(sh, &item, &final_path).await
+        let r = if to_archive {
+            download_to_archive(sh, &item, &rel_str).await
+        } else if large {
+            download_large(sh, &item, &final_path)
+                .await
+                .map(|n| (n, None))
         } else {
-            download_small(sh, &item, &final_path).await
+            download_small(sh, &item, &final_path)
+                .await
+                .map(|n| (n, None))
         };
         match r {
             Ok(n) => {
@@ -312,10 +412,15 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
     };
     sh.ctx.progress.track_end(&item.key);
 
+    if result.is_err() {
+        if let Some(st) = &sh.stage {
+            st.release(staged_kb);
+        }
+    }
     match result {
-        Ok(bytes) => {
+        Ok((bytes, volume)) => {
             // 内存缓冲的小文件在写盘时已设置修改时间
-            if item.mtime_ms > 0 && (large || item.size > BUFFERED_MAX) {
+            if volume.is_none() && item.mtime_ms > 0 && (large || item.size > BUFFERED_MAX) {
                 // 保留远端修改时间，便于用户按时间整理（失败不影响下载结果）
                 let p = final_path.clone();
                 let ms = item.mtime_ms;
@@ -327,10 +432,18 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
                 .await;
             }
             sh.ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
+            if let Some(st) = &sh.stage {
+                st.push(rel.clone(), staged_kb);
+            }
+            let local_rel_path = match volume {
+                // 打包保存：记成“分卷名/包内路径”，便于找到文件在哪个 tar 里
+                Some(v) => format!("{v}/{}", rel_str.replace('\\', "/")),
+                None => rel_str,
+            };
             Outcome::Done {
                 id,
                 bytes,
-                local_rel_path: Some(rel_str),
+                local_rel_path: Some(local_rel_path),
             }
         }
         Err(TransferError::Cancelled) => Outcome::Requeue { id },
@@ -370,13 +483,62 @@ async fn download_buffered(
     item: &Item,
     final_path: &Path,
 ) -> Result<u64, TransferError> {
+    let _mem = reserve_memory(sh, item).await?;
+    let buf = fetch_to_memory(sh, item).await?;
+    let n = buf.len() as u64;
+    let p = &sh.ctx.progress;
+    p.disk_waiting.fetch_add(1, Ordering::Relaxed);
+    let permit = sh.disk.clone().acquire_owned().await;
+    p.disk_waiting.fetch_sub(1, Ordering::Relaxed);
+    let _disk = permit.map_err(|_| TransferError::Cancelled)?;
+    let t1 = Instant::now();
+    let path = final_path.to_path_buf();
+    // 暂存区里必须只有完整文件（转存线程会搬走它看到的每个文件），所以暂存时总是先写临时文件再改名
+    let direct = sh.opts.overwrite != OverwritePolicy::Never && sh.stage.is_none();
+    let ms = item.mtime_ms;
+    tokio::task::spawn_blocking(move || write_whole(&path, &buf, direct, ms))
+        .await
+        .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))??;
+    p.disk_ns
+        .fetch_add(t1.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    p.disk_files.fetch_add(1, Ordering::Relaxed);
+    Ok(n)
+}
+
+/// 打包保存：下载到内存并校验，交给 tar 写入线程顺序写进当前分卷。返回字节数和分卷名。
+async fn download_to_archive(
+    sh: &Shared,
+    item: &Item,
+    rel: &str,
+) -> Result<(u64, Option<String>), TransferError> {
+    let Some(w) = &sh.archive else {
+        return Err(TransferError::Io(std::io::Error::other("打包写入未启动")));
+    };
+    let _mem = reserve_memory(sh, item).await?;
+    let buf = fetch_to_memory(sh, item).await?;
+    let n = buf.len() as u64;
+    let p = &sh.ctx.progress;
+    p.disk_waiting.fetch_add(1, Ordering::Relaxed);
+    let r = w.append(rel.replace('\\', "/"), buf, item.mtime_ms).await;
+    p.disk_waiting.fetch_sub(1, Ordering::Relaxed);
+    let volume = r.map_err(TransferError::Io)?;
+    Ok((n, Some(volume)))
+}
+
+async fn reserve_memory(
+    sh: &Shared,
+    item: &Item,
+) -> Result<tokio::sync::OwnedSemaphorePermit, TransferError> {
     let kb = (item.size.div_ceil(1024).max(1)).min(BUFFER_BUDGET_KB as u64) as u32;
-    let _mem = sh
-        .buffer
+    sh.buffer
         .clone()
         .acquire_many_owned(kb)
         .await
-        .map_err(|_| TransferError::Cancelled)?;
+        .map_err(|_| TransferError::Cancelled)
+}
+
+/// 把一个小文件完整下载到内存，校验大小（和可选的 hash）。
+async fn fetch_to_memory(sh: &Shared, item: &Item) -> Result<Vec<u8>, TransferError> {
     let p = &sh.ctx.progress;
     let t0 = Instant::now();
     let url = url_for(sh, &item.key).await?;
@@ -410,22 +572,7 @@ async fn download_buffered(
             return Err(TransferError::HashMismatch);
         }
     }
-
-    p.disk_waiting.fetch_add(1, Ordering::Relaxed);
-    let permit = sh.disk.clone().acquire_owned().await;
-    p.disk_waiting.fetch_sub(1, Ordering::Relaxed);
-    let _disk = permit.map_err(|_| TransferError::Cancelled)?;
-    let t1 = Instant::now();
-    let path = final_path.to_path_buf();
-    let direct = sh.opts.overwrite != OverwritePolicy::Never;
-    let ms = item.mtime_ms;
-    tokio::task::spawn_blocking(move || write_whole(&path, &buf, direct, ms))
-        .await
-        .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))??;
-    p.disk_ns
-        .fetch_add(t1.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    p.disk_files.fetch_add(1, Ordering::Relaxed);
-    Ok(n)
+    Ok(buf)
 }
 
 fn write_whole(path: &Path, data: &[u8], direct: bool, mtime_ms: i64) -> std::io::Result<()> {

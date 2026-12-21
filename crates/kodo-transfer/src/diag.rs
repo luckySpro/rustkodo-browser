@@ -207,6 +207,23 @@ fn conclude(
     let d = b.small_files_per_sec;
     let w = n.files_per_sec;
     if d < w * 0.8 {
+        if disk.external == Some(true) && b.seq_mb_per_sec > 0.0 && b.seq_mb_per_sec < 30.0 {
+            tips.push(format!(
+                "顺序写入只有 {:.1} MB/s，比 USB 2.0 的约 35 MB/s 还低，说明盘本身或接口有问题：换一个 USB 3 接口和数据线再测；如果是 U 盘或移动固态盘，用 H2testw 等工具核对一下真实容量。",
+                b.seq_mb_per_sec
+            ));
+        }
+        if cfg!(windows) {
+            tips.push(
+                "Windows Defender 会逐个扫描新建的文件：在“病毒和威胁防护 → 排除项”里加上保存目录，再测一次。".into(),
+            );
+        }
+        tips.push(
+            "在任务选项里把“保存方式”改成“先存本地再转存”：先下到本机硬盘，网络尽快跑完，再在后台慢慢搬到目标盘。".into(),
+        );
+        tips.push(
+            "或者改成“打包保存”：小文件顺序写进几个大的 tar 文件，目标盘只做大块写入，通常快很多；用的时候需要先解包。".into(),
+        );
         (
             Bottleneck::Disk,
             format!("瓶颈在磁盘：目标盘每秒只能写入约 {d:.0} 个文件，网络每秒能下载约 {w:.0} 个。"),
@@ -873,7 +890,17 @@ mod tests {
         let (b, v, tips) = conclude(&disk, Some(&bench), &net);
         assert_eq!(b, Bottleneck::Disk);
         assert!(v.contains("磁盘"));
-        assert_eq!(tips.len(), 2);
+        assert!(tips.iter().any(|t| t.contains("USB 3")));
+        assert!(tips.iter().any(|t| t.contains("先存本地再转存")));
+        assert!(tips.iter().any(|t| t.contains("打包保存")));
+        // 外接盘顺序写入低于 USB 2.0 也提示检查盘和接口
+        let slow = DiskBench {
+            small_files_per_sec: 40.0,
+            seq_mb_per_sec: 12.8,
+            ..Default::default()
+        };
+        let (_, _, tips) = conclude(&disk, Some(&slow), &net);
+        assert!(tips.iter().any(|t| t.contains("12.8 MB/s")));
         let bench = DiskBench {
             small_files_per_sec: 3000.0,
             ..Default::default()

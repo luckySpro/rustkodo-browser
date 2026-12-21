@@ -7,7 +7,7 @@ const now = Date.now();
 const opts: TransferOptions = {
   concurrency: 64, max_concurrency: 512, list_concurrency: 16, multipart_threshold: 16 << 20, part_size: 8 << 20,
   part_concurrency: 6, large_file_slots: 4, speed_limit: 0, overwrite: "skip_same", verify_hash: false, max_attempts: 5,
-  skip_empty_dirs: true, domain: null, storage_class: null,
+  skip_empty_dirs: true, domain: null, storage_class: null, save_mode: "direct", staging_dir: null, staging_limit_mb: 20480, archive_volume_mb: 4000,
 };
 
 let profiles: Profile[] = [
@@ -78,11 +78,11 @@ function tasks(): TaskSummary[] {
   const running = done < 1_000_000;
   return [
     {
-      meta: meta("t1", "photos", "download", running ? "running" : "completed", { list_done: done > 700_000 }),
+      meta: meta("t1", "photos", "download", running ? "running" : "completed", { list_done: done > 700_000, options: { ...opts, save_mode: "staging", staging_limit_mb: 20480 } }),
       counts: counts({ done, running: running ? 128 : 0, pending: running ? 1_000_000 - done - 128 - 37 : 0, failed: 37, skipped: 1204, bytes_total: 512e9, bytes_done: done * 512_000 }),
       progress: running ? {
         bytes_per_sec: 86_500_000 + (tick % 5) * 3_000_000, files_per_sec: 1320 + (tick % 7) * 40, session_bytes: 38e9,
-        session_files: done - 400_000, listing: done <= 700_000, listed_objects: Math.min(1_000_000, 800_000 + tick * 9000), active: 412, concurrency: 512, avg_net_ms: 186.4, avg_disk_ms: 41.7, disk_waiting: 168,
+        session_files: done - 400_000, listing: done <= 700_000, listed_objects: Math.min(1_000_000, 800_000 + tick * 9000), active: 412, concurrency: 512, avg_net_ms: 186.4, avg_disk_ms: 3.2, disk_waiting: 0, move_pending: 18_420 + (tick % 9) * 35, moved_files: done - 430_000, move_failed: 0, avg_move_ms: 24.6,
         current: [
           ["photos/2024/raw/DSC_08812.NEF", 21_000_000, 48_000_000],
           ["photos/2024/IMG_20240611_093012.jpg", 1_200_000, 2_400_000],

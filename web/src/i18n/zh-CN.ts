@@ -114,6 +114,16 @@ export default {
     perfHint: "碎文件多时提高并发效果最明显；遇到限流会自动降并发。",
     license: "开源许可 Apache-2.0 · 参考 qiniu/kodo-browser 的交互，独立实现。",
   },
+  save: {
+    label: "保存方式", direct: "直接保存", staging: "先存本地再转存", archive: "打包保存",
+    directHint: "文件直接写进保存目录。",
+    stagingHint: "先下载到本机硬盘，再在后台按目标盘能承受的速度搬过去。网络不再被慢盘拖住，但搬到目标盘的速度仍取决于目标盘。",
+    archiveHint: "小文件按顺序写进几个大的 tar 文件（大于 8 MB 的文件仍单独保存），目标盘只做大块写入，通常快很多。用的时候需要先解包；不支持逐个校验和同步删除。",
+    stagingDir: "暂存目录", stagingDefault: "默认：系统缓存目录", stagingLimit: "暂存区上限（GB）",
+    stagingLimitHint: "暂存区满了，下载会先等转存腾出空间。请确认本机硬盘有足够的剩余空间。",
+    volume: "每个分卷大小", volumeFat: "4 GB（兼容 FAT32）",
+    live: "待转存 {pending} 个 · 已转存 {moved} 个 · 平均 {ms} 毫秒/个", liveFailed: "{n} 个转存失败",
+  },
   diag: {
     button: "速度诊断", title: "速度诊断",
     intro: "检测保存位置所在的磁盘和接口，分别测磁盘写入和网络下载的速度，判断慢在哪里。大约需要 30 秒，只读远端，磁盘测试文件测完即删。",

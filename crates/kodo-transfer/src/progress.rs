@@ -24,6 +24,12 @@ pub struct Progress {
     pub disk_files: AtomicU64,
     /// 已下载完、正在排队等写盘的文件数。持续偏高说明磁盘跟不上网络。
     pub disk_waiting: AtomicU64,
+    /// 先存本地再转存：暂存区里等待搬运的文件数、已搬运数、失败数、累计搬运耗时、最近一次失败原因。
+    pub move_pending: AtomicU64,
+    pub moved_files: AtomicU64,
+    pub move_failed: AtomicU64,
+    pub move_ns: AtomicU64,
+    pub move_error: Mutex<Option<String>>,
     speed: Mutex<SpeedState>,
     /// 正在传输的文件（key, 已传, 总大小），最多保留 20 个用于界面展示。
     pub current: Mutex<Vec<(String, u64, u64)>>,
@@ -54,6 +60,12 @@ pub struct ProgressSnapshot {
     pub avg_disk_ms: f64,
     /// 等待写盘的文件数。
     pub disk_waiting: u64,
+    /// 先存本地再转存：待转存、已转存、转存失败的文件数，单个文件平均转存耗时（毫秒）。
+    pub move_pending: u64,
+    pub moved_files: u64,
+    pub move_failed: u64,
+    pub avg_move_ms: f64,
+    pub move_error: Option<String>,
     pub current: Vec<(String, u64, u64)>,
 }
 
@@ -119,6 +131,11 @@ impl Progress {
             avg_net_ms: avg_ms(&self.net_ns, &self.net_files),
             avg_disk_ms: avg_ms(&self.disk_ns, &self.disk_files),
             disk_waiting: self.disk_waiting.load(Ordering::Relaxed),
+            move_pending: self.move_pending.load(Ordering::Relaxed),
+            moved_files: self.moved_files.load(Ordering::Relaxed),
+            move_failed: self.move_failed.load(Ordering::Relaxed),
+            avg_move_ms: avg_ms(&self.move_ns, &self.moved_files),
+            move_error: self.move_error.lock().clone(),
             current: self.current.lock().clone(),
         }
     }

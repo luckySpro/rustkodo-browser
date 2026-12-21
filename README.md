@@ -25,6 +25,8 @@
 | ![同步删除确认](docs/screenshots/transfer-deleted-confirm.png) 远端已删除：输入数量确认后才删除本地 | ![下载对话框](docs/screenshots/download-dialog.png) 下载选项 |
 | ![设置](docs/screenshots/settings-transfer.png) 传输设置 | ![账号](docs/screenshots/setup.png) 添加账号（公有云 / 私有云 / S3 兼容） |
 | ![速度诊断](docs/screenshots/diagnose-light.png) 速度诊断：目标盘类型、USB 版本、磁盘与网络分别测速 | ![速度诊断深色](docs/screenshots/diagnose-dark.png) 诊断结论与建议（深色） |
+| ![先存本地再转存](docs/screenshots/download-staging.png) 保存方式：先存本地再转存 | ![打包保存](docs/screenshots/download-archive.png) 保存方式：打包保存 |
+| ![转存进度](docs/screenshots/transfer-staging.png) 传输中心显示待转存和已转存数量 | |
 | ![窄屏](docs/screenshots/mobile-transfer.png) 窄窗口 | ![真实应用](docs/screenshots/real-app-linux.png) Linux 真实应用下载 3,000 个文件 |
 
 ## 功能
@@ -33,6 +35,7 @@
 - **文件**：空间列表、目录浏览（虚拟列表，百万行不卡）、按前缀筛选、新建目录/空间、拖拽上传、获取签名链接
 - **批量操作**：删除、移动、复制、重命名（含目录）、修改存储类型、解冻归档；目录自动展开，1,000 条一批
 - **下载**：文件或整个目录；按清单文件（每行一个 key 或 CSV）下载；大文件按 Range 分片并行；可选 qetag 校验；限速
+- **保存方式**：直接保存；先存本地再转存（先下到本机硬盘，后台按目标盘能承受的速度搬过去，可暂停续搬）；打包保存（小文件顺序写进 tar 分卷，适合写小文件很慢的移动硬盘）
 - **传输中心**：任务列表、进度与速度、清单分页查看与搜索、失败原因聚合与单条/全部重试、导出 CSV、校验本地文件、增量同步、远端已删除列表与确认后同步删除
 - **上传**：文件与目录、表单上传与分片上传 v2、断点续传、增量上传
 - **设置**：保存目录、同时任务数、并发、分片、重试、限速、主题（浅/深/跟随系统）、六种鉴色主题色、简体/繁体/英文/日文
@@ -45,6 +48,8 @@ export RUSTKODO_AK=... RUSTKODO_SK=...
 rustkodo buckets
 rustkodo download my-bucket photos/ -d ~/Downloads/photos --max-concurrency 512
 rustkodo download my-bucket --keys-file keys.csv -d ~/Downloads/list
+rustkodo download my-bucket photos/ -d /Volumes/USB/photos --save-mode staging   # 先存本地再转存
+rustkodo download my-bucket photos/ -d /Volumes/USB/photos --save-mode archive   # 小文件打包成 tar 分卷
 rustkodo tasks                       # 查看任务和 id
 rustkodo resume <id>                 # 中断后继续
 rustkodo sync <id>                   # 增量同步；--delete-local 删除远端已删的本地副本（需输入 yes 确认）

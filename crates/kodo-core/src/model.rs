@@ -174,6 +174,27 @@ pub struct TransferOptions {
     pub domain: Option<String>,
     /// 上传：存储类型（0 标准 1 低频 2 归档 3 深度归档 4 归档直读）。
     pub storage_class: Option<u8>,
+    /// 下载：保存方式。
+    pub save_mode: SaveMode,
+    /// 下载（先存本地再转存）：暂存目录，为空则用系统缓存目录。
+    pub staging_dir: Option<String>,
+    /// 下载（先存本地再转存）：暂存区最多积压多少 MB，满了就等转存腾出空间再继续下载。
+    pub staging_limit_mb: u64,
+    /// 下载（打包保存）：每个 tar 分卷的大小上限（MB）。默认 4000，兼容 FAT32 的 4 GB 单文件限制。
+    pub archive_volume_mb: u64,
+}
+
+/// 下载文件的保存方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveMode {
+    /// 直接写入目标目录。
+    #[default]
+    Direct,
+    /// 先下载到本机暂存目录，再在后台按目标盘能承受的速度搬过去。
+    Staging,
+    /// 小文件顺序写进 tar 分卷（大文件仍按原样保存）。
+    Archive,
 }
 
 impl TransferOptions {
@@ -208,6 +229,10 @@ impl Default for TransferOptions {
             skip_empty_dirs: true,
             domain: None,
             storage_class: None,
+            save_mode: SaveMode::Direct,
+            staging_dir: None,
+            staging_limit_mb: 20 * 1024,
+            archive_volume_mb: 4000,
         }
     }
 }
