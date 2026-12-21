@@ -19,6 +19,7 @@ export default {
     testOk: "接続成功：{n} 個のバケット", connect: "接続",
   },
   files: {
+    loadFailed: "このフォルダを読み込めません",
     bucketNameHint: "3〜63 文字の英小文字・数字・ハイフン、全体で一意", domainEmpty: "空欄の場合は署名付き S3 エンドポイントを使用",
     buckets: "バケット", searchBucket: "バケットを絞り込み", newBucket: "新規バケット", noBuckets: "アクセスできるバケットがありません",
     chooseBucket: "左のバケットを選んで閲覧を開始", root: "ルート", filterPh: "このフォルダをプレフィックスで絞り込み",

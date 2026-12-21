@@ -22,6 +22,7 @@ const bucketsLoading = ref(false);
 const rows = ref<Row[]>([]);
 const marker = ref<string | null>(null);
 const loading = ref(false);
+const loadError = ref("");
 const filter = ref("");
 const selected = ref(new Set<string>());
 const lastClicked = ref<number | null>(null);
@@ -64,6 +65,7 @@ async function load(reset: boolean) {
   if (!store.bucket || loading.value) return;
   if (!reset && !marker.value) return;
   loading.value = true;
+  if (reset) loadError.value = "";
   try {
     const page = await call<ListPage>("objects_list", {
       profile: profileId.value,
@@ -83,7 +85,11 @@ async function load(reset: boolean) {
     }
     marker.value = page.next_marker ?? null;
   } catch (e) {
-    toast(errText(e), "danger");
+    if (reset) {
+      rows.value = [];
+      marker.value = null;
+    }
+    loadError.value = errText(e);
   } finally {
     loading.value = false;
   }
@@ -290,7 +296,9 @@ function onOpDone() {
             </div>
           </template>
         </VirtualList>
-        <div v-if="!loading && !rows.length" class="empty overlay-empty"><Icon name="folder" :size="32" />{{ t("files.empty") }}</div>
+        <div v-if="!loading && loadError" class="empty overlay-empty err-state"><Icon name="alert" :size="32" /><b>{{ t("files.loadFailed") }}</b><span class="selectable">{{ loadError }}</span>
+          <button class="btn sm" style="pointer-events:auto" @click="load(true)"><Icon name="refresh" :size="13" /> {{ t("common.retry") }}</button></div>
+        <div v-else-if="!loading && !rows.length" class="empty overlay-empty"><Icon name="folder" :size="32" />{{ t("files.empty") }}</div>
         <footer class="status">
           <span v-if="loading" class="muted">{{ t("common.loading") }}</span>
           <span v-else class="muted num">{{ marker ? t("files.loadedMore", { n: rows.length }) : t("files.loaded", { n: rows.length }) }}</span>
@@ -373,6 +381,7 @@ function onOpDone() {
 .status { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; flex-wrap: wrap; }
 .overlay-empty { position: absolute; inset: 120px 0 auto 0; pointer-events: none; }
 .full { height: 100%; }
+.err-state { color: var(--danger); overflow-wrap: anywhere; padding: 48px 32px; }
 .drop { position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--accent-soft) 85%, transparent); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--accent); font-weight: 600; z-index: 5; }
 .ctx { position: fixed; z-index: 40; padding: 4px; width: 210px; box-shadow: var(--shadow); display: flex; flex-direction: column; }
 .ctx button { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border: 0; background: none; border-radius: 6px; cursor: pointer; text-align: left; color: var(--text); }

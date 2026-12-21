@@ -196,7 +196,11 @@ impl MockState {
             Ok(u) => u,
             Err(_) => return false,
         };
-        let ct = headers.get("content-type").and_then(|v| v.to_str().ok());
+        // 与真实 rs 服务一致：管理请求缺少 Content-Type 视为签名无效
+        let Some(ct) = headers.get("content-type").and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        let ct = Some(ct);
         let expect = self.creds.sign_v2(method.as_str(), &url, ct, &[], body);
         expect == auth
     }

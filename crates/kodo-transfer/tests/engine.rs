@@ -221,6 +221,24 @@ async fn pause_resume_and_incremental_sync_with_delete() {
         RunResult::Completed { failed: 0 }
     );
     assert!(dest.join("data/f0200").exists());
+
+    // 内容被篡改但大小不变 → 严格校验发现并重新下载正确内容（真机测试发现的问题）
+    let good = read(&dest.join("data/f0300"));
+    let mut bad = good.clone();
+    bad[0] ^= 0xff;
+    std::fs::write(dest.join("data/f0300"), &bad).unwrap();
+    assert_eq!(
+        mgr.verify_local(&id, false).await.unwrap(),
+        0,
+        "普通校验只看大小"
+    );
+    assert_eq!(mgr.verify_local(&id, true).await.unwrap(), 1);
+    mgr.start(&id).unwrap();
+    assert_eq!(
+        wait_finished(&mgr, &mut rx, &id).await,
+        RunResult::Completed { failed: 0 }
+    );
+    assert_eq!(read(&dest.join("data/f0300")), good);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

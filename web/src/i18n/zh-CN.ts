@@ -19,6 +19,7 @@ export default {
     testOk: "连接成功，找到 {n} 个空间", connect: "连接并进入",
   },
   files: {
+    loadFailed: "无法读取这个目录",
     bucketNameHint: "3–63 位小写字母、数字或连字符，全局唯一", domainEmpty: "留空则使用自动签名的 S3 端点",
     buckets: "空间", searchBucket: "筛选空间", newBucket: "新建空间", noBuckets: "没有可访问的空间",
     chooseBucket: "选择左侧的空间开始浏览", root: "根目录", filterPh: "按前缀筛选当前目录",

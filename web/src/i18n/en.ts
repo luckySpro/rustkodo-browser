@@ -19,6 +19,7 @@ export default {
     testOk: "Connected, found {n} buckets", connect: "Connect",
   },
   files: {
+    loadFailed: "Couldn’t load this folder",
     bucketNameHint: "3–63 lowercase letters, digits or hyphens; globally unique", domainEmpty: "Leave empty to use the signed S3 endpoint",
     buckets: "Buckets", searchBucket: "Filter buckets", newBucket: "New bucket", noBuckets: "No accessible buckets",
     chooseBucket: "Choose a bucket on the left to start browsing", root: "Root", filterPh: "Filter this folder by prefix",

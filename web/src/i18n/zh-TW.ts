@@ -19,6 +19,7 @@ export default {
     testOk: "連線成功，找到 {n} 個空間", connect: "連線並進入",
   },
   files: {
+    loadFailed: "無法讀取這個目錄",
     bucketNameHint: "3–63 位小寫字母、數字或連字號，全域唯一", domainEmpty: "留空則使用自動簽名的 S3 端點",
     buckets: "空間", searchBucket: "篩選空間", newBucket: "新建空間", noBuckets: "沒有可訪問的空間",
     chooseBucket: "選擇左側的空間開始瀏覽", root: "根目錄", filterPh: "按字首篩選當前目錄",

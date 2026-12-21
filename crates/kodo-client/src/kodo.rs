@@ -37,6 +37,8 @@ async fn call(
     body: Vec<u8>,
 ) -> Result<String> {
     let parsed = url::Url::parse(url).map_err(|e| ClientError::Invalid(e.to_string()))?;
+    // 与官方 SDK 一致：没有指定时按表单类型签名并发送。rs 服务对缺少 Content-Type 的请求返回 bad token。
+    let content_type = Some(content_type.unwrap_or(FORM));
     let auth = c
         .credentials()
         .sign_v2(method.as_str(), &parsed, content_type, &[], &body);

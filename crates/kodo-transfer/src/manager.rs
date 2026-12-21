@@ -511,6 +511,10 @@ impl TaskManager {
                             Err(_) => false,
                         };
                         if !ok {
+                            // 内容损坏的本地文件先删掉，否则“大小相同则跳过”会把它当成已下载
+                            if p.exists() {
+                                let _ = std::fs::remove_file(&p);
+                            }
                             bad.push(it.id);
                         }
                         true
