@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import Icon from "../Icon.vue";
 import Modal from "../Modal.vue";
 import ManifestTable from "./ManifestTable.vue";
+import DiagnoseDialog from "./DiagnoseDialog.vue";
 import { call, openPath, pickSaveFile, type ErrorGroup, type ItemState, type TaskSummary, type TransferOptions } from "../../lib/api";
 import { errText, refreshTasks, toast } from "../../lib/store";
 import { bytes, date, duration, num, pct } from "../../lib/format";
@@ -19,6 +20,7 @@ const search = ref("");
 const errors = ref<ErrorGroup[]>([]);
 const busy = ref(false);
 const confirm = ref<null | "remove" | "deleteLocal">(null);
+const diagOpen = ref(false);
 const typed = ref("");
 const deletedTable = ref<InstanceType<typeof ManifestTable>>();
 const manifestTable = ref<InstanceType<typeof ManifestTable>>();
@@ -36,6 +38,8 @@ const eta = computed(() => {
   const byFiles = p.value.files_per_sec > 0 ? remain.value / p.value.files_per_sec : Infinity;
   return p.value.listing ? Infinity : Math.max(isFinite(byBytes) ? byBytes : 0, isFinite(byFiles) ? byFiles : 0) || Infinity;
 });
+// 磁盘跟不上网络：已下载完、排队等写盘的文件占在途数的三成以上
+const diskBound = computed(() => !!p.value && running.value && (p.value.disk_waiting ?? 0) > Math.max(4, p.value.active * 0.3));
 const from = computed(() => (m.value.kind === "download" ? `${m.value.bucket}/${m.value.remote_prefixes.join(", ") || ""}` : m.value.local_paths.join(", ")));
 const to = computed(() => (m.value.kind === "download" ? m.value.local_paths[0] : `${m.value.bucket}/${m.value.remote_base}`));
 
@@ -124,6 +128,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <button v-else-if="m.status === 'completed' && c.failed + c.need_restore" class="btn primary" :disabled="busy" @click="retryFailed"><Icon name="refresh" /> {{ t("transfers.act.retry") }}</button>
         <button v-else-if="m.status !== 'completed'" class="btn primary" :disabled="busy" @click="start"><Icon name="play" /> {{ m.status === "created" ? t("transfers.act.start") : t("transfers.act.resume") }}</button>
         <button class="btn" :class="{ primary: m.status === 'completed' && !(c.failed + c.need_restore) }" :disabled="busy || running" :title="t('transfers.syncHint')" @click="sync"><Icon name="sync" /> {{ t("transfers.act.sync") }}</button>
+        <button v-if="m.kind === 'download'" class="btn" :disabled="busy" @click="diagOpen = true"><Icon name="bolt" /> {{ t("diag.button") }}</button>
         <button v-if="m.kind === 'download'" class="btn icon" :title="t('transfers.act.reveal')" @click="openPath(m.local_paths[0])"><Icon name="folder" /></button>
         <div class="more">
           <button class="btn icon" :title="t('common.more')"><Icon name="more" /></button>
@@ -159,6 +164,11 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <div class="tile" :class="{ bad: c.failed }"><span>{{ t("transfers.stat.failed") }}</span><b class="num">{{ num(c.failed + c.need_restore) }}</b></div>
         <div class="tile"><span>{{ t("transfers.stat.skipped") }}</span><b class="num">{{ num(c.skipped) }}</b></div>
         <div class="tile" :class="{ warn: c.remote_deleted }"><span>{{ t("transfers.stat.remoteDeleted") }}</span><b class="num">{{ num(c.remote_deleted) }}</b></div>
+      </div>
+      <div v-if="running && p && (p.avg_net_ms || p.avg_disk_ms)" class="split" :class="{ warn: diskBound }">
+        <Icon :name="diskBound ? 'alert' : 'clock'" :size="14" />
+        <span>{{ t("diag.live", { net: p.avg_net_ms ?? 0, disk: p.avg_disk_ms ?? 0, wait: p.disk_waiting ?? 0 }) }}</span>
+        <b v-if="diskBound">{{ t("diag.liveDiskBound") }}</b>
       </div>
       <div v-if="running && p?.current.length" class="current">
         <div v-for="[k, done, size] in p.current.slice(0, 4)" :key="k" class="cur">
@@ -236,6 +246,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
       </dl>
     </section>
 
+    <DiagnoseDialog v-if="diagOpen" :task-id="m.id" :running="running" @close="diagOpen = false" />
     <Modal v-if="confirm === 'remove'" :title="t('transfers.act.remove')" :width="440" @close="confirm = null">
       <p class="p">{{ t("transfers.removeConfirm", { name: m.name }) }}</p>
       <template #footer>
@@ -269,6 +280,8 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
 .menu button:disabled { opacity: .45; cursor: not-allowed; }
 .menu button.danger { color: var(--danger); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
+.split { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); flex-wrap: wrap; }
+.split.warn { color: var(--warn); }
 .banner { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px; overflow-wrap: anywhere; }
 .banner.danger { background: var(--danger-bg); color: var(--danger); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }

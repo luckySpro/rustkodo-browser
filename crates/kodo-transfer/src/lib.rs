@@ -3,6 +3,7 @@
 //! 数据流：列举器池 → 清单库（批量事务） → 调度器按批领取 → 小文件池 / 大文件池 → 结果批量落库。
 //! 内存只保存“正在跑的 + 下一批”，与清单总量无关。
 
+pub mod diag;
 pub mod download;
 pub mod limiter;
 pub mod listing;

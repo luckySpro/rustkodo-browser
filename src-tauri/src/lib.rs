@@ -442,6 +442,11 @@ async fn task_verify(id: String, strict: bool, st: State<'_, AppState>) -> R<u64
 }
 
 #[tauri::command]
+async fn task_diagnose(id: String, st: State<'_, AppState>) -> R<kodo_transfer::diag::DiagReport> {
+    st.mgr.diagnose(&id).await
+}
+
+#[tauri::command]
 fn task_retry_failed(id: String, st: State<'_, AppState>) -> R<u64> {
     st.mgr.retry_failed(&id, true)
 }
@@ -713,6 +718,7 @@ pub fn run() {
             task_remove,
             task_sync,
             task_verify,
+            task_diagnose,
             task_retry_failed,
             task_retry_items,
             task_page,

@@ -24,6 +24,7 @@
 | ![深色](docs/screenshots/transfer-live-dark.png) 深色主题 | ![失败聚合](docs/screenshots/transfer-failed.png) 失败按原因聚合，给出处理建议 |
 | ![同步删除确认](docs/screenshots/transfer-deleted-confirm.png) 远端已删除：输入数量确认后才删除本地 | ![下载对话框](docs/screenshots/download-dialog.png) 下载选项 |
 | ![设置](docs/screenshots/settings-transfer.png) 传输设置 | ![账号](docs/screenshots/setup.png) 添加账号（公有云 / 私有云 / S3 兼容） |
+| ![速度诊断](docs/screenshots/diagnose-light.png) 速度诊断：目标盘类型、USB 版本、磁盘与网络分别测速 | ![速度诊断深色](docs/screenshots/diagnose-dark.png) 诊断结论与建议（深色） |
 | ![窄屏](docs/screenshots/mobile-transfer.png) 窄窗口 | ![真实应用](docs/screenshots/real-app-linux.png) Linux 真实应用下载 3,000 个文件 |
 
 ## 功能
@@ -48,6 +49,7 @@ rustkodo tasks                       # 查看任务和 id
 rustkodo resume <id>                 # 中断后继续
 rustkodo sync <id>                   # 增量同步；--delete-local 删除远端已删的本地副本（需输入 yes 确认）
 rustkodo verify <id>                 # 校验本地文件，缺失/损坏的重新排队
+rustkodo diag <id>                   # 速度诊断：目标盘类型/USB 版本、磁盘写入与网络下载测速、瓶颈判断
 rustkodo export <id> -o list.csv
 rustkodo upload ./dir my-bucket backup/
 ```

@@ -16,6 +16,14 @@ pub struct Progress {
     pub listing: AtomicBool,
     pub active: AtomicU64,
     pub concurrency: AtomicU64,
+    /// 小文件：网络阶段累计耗时与文件数（从发请求到数据收完）。
+    pub net_ns: AtomicU64,
+    pub net_files: AtomicU64,
+    /// 小文件：写盘阶段累计耗时与文件数。
+    pub disk_ns: AtomicU64,
+    pub disk_files: AtomicU64,
+    /// 已下载完、正在排队等写盘的文件数。持续偏高说明磁盘跟不上网络。
+    pub disk_waiting: AtomicU64,
     speed: Mutex<SpeedState>,
     /// 正在传输的文件（key, 已传, 总大小），最多保留 20 个用于界面展示。
     pub current: Mutex<Vec<(String, u64, u64)>>,
@@ -40,7 +48,22 @@ pub struct ProgressSnapshot {
     pub listed_objects: u64,
     pub active: u64,
     pub concurrency: u64,
+    /// 单个小文件平均网络耗时（毫秒）。
+    pub avg_net_ms: f64,
+    /// 单个小文件平均写盘耗时（毫秒）。
+    pub avg_disk_ms: f64,
+    /// 等待写盘的文件数。
+    pub disk_waiting: u64,
     pub current: Vec<(String, u64, u64)>,
+}
+
+fn avg_ms(ns: &AtomicU64, n: &AtomicU64) -> f64 {
+    let n = n.load(Ordering::Relaxed);
+    if n == 0 {
+        return 0.0;
+    }
+    let ms = ns.load(Ordering::Relaxed) as f64 / n as f64 / 1e6;
+    (ms * 10.0).round() / 10.0
 }
 
 impl Progress {
@@ -93,6 +116,9 @@ impl Progress {
             listed_objects: self.listed_objects.load(Ordering::Relaxed),
             active: self.active.load(Ordering::Relaxed),
             concurrency: self.concurrency.load(Ordering::Relaxed),
+            avg_net_ms: avg_ms(&self.net_ns, &self.net_files),
+            avg_disk_ms: avg_ms(&self.disk_ns, &self.disk_files),
+            disk_waiting: self.disk_waiting.load(Ordering::Relaxed),
             current: self.current.lock().clone(),
         }
     }

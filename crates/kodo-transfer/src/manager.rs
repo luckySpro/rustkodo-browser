@@ -528,6 +528,43 @@ impl TaskManager {
         Ok(n)
     }
 
+    /// 速度诊断：目标盘信息、磁盘写小文件测速、网络下载测速（源站与绑定域名），给出瓶颈判断。
+    /// 只读远端；磁盘测速用目标目录下的临时子目录，测完删除。任务运行时也可以做，但结果会受它影响。
+    pub async fn diagnose(self: &Arc<Self>, id: &str) -> Result<crate::diag::DiagReport, String> {
+        let m = self.manifest(id)?;
+        let meta = m.meta().map_err(|e| e.to_string())?;
+        if meta.kind != TaskKind::Download {
+            return Err("只有下载任务支持速度诊断".into());
+        }
+        let dest = PathBuf::from(meta.local_paths.first().cloned().unwrap_or_default());
+        let m2 = m.clone();
+        let samples = self
+            .rt
+            .spawn_blocking(move || {
+                let mut v = Vec::new();
+                let _ = m2.for_each(None, |it| {
+                    if it.size > 0 && it.size <= 8 * 1024 * 1024 {
+                        v.push((it.key.clone(), it.size));
+                    }
+                    v.len() < 600
+                });
+                v
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        let client = (self.provider)(&meta.profile_id)?;
+        let conc = meta.options.max_concurrency.clamp(16, 512);
+        let bucket = meta.bucket.clone();
+        let r = self
+            .rt
+            .spawn(
+                async move { crate::diag::diagnose(&client, &bucket, &dest, samples, conc).await },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(r)
+    }
+
     /// 同步删除：删除“远端已删除”条目对应的本地文件，并从清单移除。返回删除的文件数。
     pub async fn delete_local_for_remote_deleted(&self, id: &str) -> Result<u64, String> {
         let m = self.manifest(id)?;

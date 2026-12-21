@@ -93,7 +93,27 @@ export interface ProgressSnapshot {
   listed_objects: number;
   active: number;
   concurrency: number;
+  avg_net_ms?: number;
+  avg_disk_ms?: number;
+  disk_waiting?: number;
   current: [string, number, number][];
+}
+
+export interface DiskInfo {
+  path: string; mount_point?: string | null; device?: string | null; model?: string | null;
+  filesystem?: string | null; bus?: string | null; external?: boolean | null; solid_state?: boolean | null;
+  usb_speed_raw?: string | null; usb_version?: string | null; link_limit_mb?: number | null;
+  total_bytes?: number | null; free_bytes?: number | null; notes: string[];
+}
+export interface DiskBench { small_files: number; small_file_kb: number; small_files_per_sec: number; seq_mb: number; seq_mb_per_sec: number }
+export interface NetBench {
+  label: string; host: string; files: number; errors: number; bytes: number; secs: number;
+  files_per_sec: number; mb_per_sec: number; avg_ms: number; first_error?: string | null;
+}
+export interface DiagReport {
+  disk: DiskInfo; disk_bench?: DiskBench | null; disk_error?: string | null; net: NetBench[];
+  bottleneck: "disk" | "network" | "balanced" | "unknown"; verdict: string; tips: string[];
+  sample_files: number; sample_avg_kb: number;
 }
 
 export interface TaskSummary { meta: TaskMeta; counts: StateCounts; progress?: ProgressSnapshot | null; queued: boolean }

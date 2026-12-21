@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kodo_client::ClientError;
 use kodo_core::path::{join_under, key_to_relative, temp_path};
@@ -23,6 +23,12 @@ use crate::util::{backoff, replace_file, DirCache, TransferError};
 use crate::{RunContext, RunResult};
 
 const URL_EXPIRES: u64 = 3600 * 6;
+/// 不超过该大小的文件先完整收进内存，校验后一次写盘（不与其他文件交错写，也不经过临时文件）。
+const BUFFERED_MAX: u64 = 8 * 1024 * 1024;
+/// 内存中等待写盘的数据上限（KB）。
+const BUFFER_BUDGET_KB: u32 = 512 * 1024;
+/// 同时写盘的文件数。网络并发可以很高，磁盘（尤其是移动硬盘、U 盘）并发写太多反而更慢。
+const DISK_WRITERS: usize = 32;
 
 struct Shared {
     ctx: RunContext,
@@ -32,6 +38,8 @@ struct Shared {
     bucket: String,
     dirs: DirCache,
     out: mpsc::Sender<Outcome>,
+    disk: Arc<Semaphore>,
+    buffer: Arc<Semaphore>,
 }
 
 /// 运行一个下载任务直到完成、暂停或出错。
@@ -96,6 +104,8 @@ pub async fn run(ctx: RunContext) -> RunResult {
         bucket: meta.bucket.clone(),
         dirs: DirCache::default(),
         out: recorder.sender(),
+        disk: Arc::new(Semaphore::new(DISK_WRITERS)),
+        buffer: Arc::new(Semaphore::new(BUFFER_BUDGET_KB as usize)),
     });
 
     // 列举与下载并行
@@ -304,12 +314,17 @@ async fn download_item(sh: &Shared, aimd: &Aimd, item: Item, large: bool) -> Out
 
     match result {
         Ok(bytes) => {
-            if item.mtime_ms > 0 {
+            // 内存缓冲的小文件在写盘时已设置修改时间
+            if item.mtime_ms > 0 && (large || item.size > BUFFERED_MAX) {
                 // 保留远端修改时间，便于用户按时间整理（失败不影响下载结果）
-                let t = std::time::UNIX_EPOCH + Duration::from_millis(item.mtime_ms as u64);
-                if let Ok(f) = std::fs::File::options().write(true).open(&final_path) {
-                    let _ = f.set_times(std::fs::FileTimes::new().set_modified(t));
-                }
+                let p = final_path.clone();
+                let ms = item.mtime_ms;
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(f) = std::fs::File::options().write(true).open(&p) {
+                        let _ = f.set_times(std::fs::FileTimes::new().set_modified(mtime(ms)));
+                    }
+                })
+                .await;
             }
             sh.ctx.progress.files_done.fetch_add(1, Ordering::Relaxed);
             Outcome::Done {
@@ -340,7 +355,116 @@ async fn url_for(sh: &Shared, key: &str) -> Result<String, TransferError> {
         .await?)
 }
 
+fn mtime(ms: i64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + Duration::from_millis(ms.max(0) as u64)
+}
+
+/// 小文件：先完整下载到内存并校验，再占一个写盘名额一次写完。
+///
+/// 网络并发和磁盘并发分开：几百个请求同时在途时，只有少量文件在写盘，
+/// 移动硬盘不会被几百个交错的小写入拖垮。默认直接写目标文件（省掉临时文件和改名，
+/// 对 exFAT/NTFS 这类目录操作慢的文件系统很明显）；中途崩溃留下的是更短的残缺文件，
+/// 续传时按大小不符重新下载。“从不覆盖”策略下仍用临时文件，避免残缺文件被当成已存在。
+async fn download_buffered(
+    sh: &Shared,
+    item: &Item,
+    final_path: &Path,
+) -> Result<u64, TransferError> {
+    let kb = (item.size.div_ceil(1024).max(1)).min(BUFFER_BUDGET_KB as u64) as u32;
+    let _mem = sh
+        .buffer
+        .clone()
+        .acquire_many_owned(kb)
+        .await
+        .map_err(|_| TransferError::Cancelled)?;
+    let p = &sh.ctx.progress;
+    let t0 = Instant::now();
+    let url = url_for(sh, &item.key).await?;
+    let mut resp = sh.ctx.client.get(&url, None).await?;
+    let mut buf: Vec<u8> = Vec::with_capacity(item.size as usize);
+    let verify = sh.opts.verify_hash && qetag::looks_like_qetag(&item.etag);
+    let mut hasher = verify.then(Qetag::new);
+    while let Some(chunk) = resp.chunk().await? {
+        if sh.ctx.cancel.is_cancelled() {
+            return Err(TransferError::Cancelled);
+        }
+        sh.ctx.rate.take(chunk.len()).await;
+        if let Some(h) = hasher.as_mut() {
+            h.update(&chunk);
+        }
+        buf.extend_from_slice(&chunk);
+        p.add_bytes(chunk.len() as u64);
+    }
+    p.net_ns
+        .fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    p.net_files.fetch_add(1, Ordering::Relaxed);
+    let n = buf.len() as u64;
+    if item.size > 0 && n != item.size {
+        return Err(TransferError::SizeMismatch {
+            expected: item.size,
+            got: n,
+        });
+    }
+    if let Some(h) = hasher {
+        if h.finish() != item.etag {
+            return Err(TransferError::HashMismatch);
+        }
+    }
+
+    p.disk_waiting.fetch_add(1, Ordering::Relaxed);
+    let permit = sh.disk.clone().acquire_owned().await;
+    p.disk_waiting.fetch_sub(1, Ordering::Relaxed);
+    let _disk = permit.map_err(|_| TransferError::Cancelled)?;
+    let t1 = Instant::now();
+    let path = final_path.to_path_buf();
+    let direct = sh.opts.overwrite != OverwritePolicy::Never;
+    let ms = item.mtime_ms;
+    tokio::task::spawn_blocking(move || write_whole(&path, &buf, direct, ms))
+        .await
+        .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))??;
+    p.disk_ns
+        .fetch_add(t1.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    p.disk_files.fetch_add(1, Ordering::Relaxed);
+    Ok(n)
+}
+
+fn write_whole(path: &Path, data: &[u8], direct: bool, mtime_ms: i64) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = if direct {
+        path.to_path_buf()
+    } else {
+        temp_path(path)
+    };
+    let res = (|| {
+        let mut f = std::fs::File::create(&target)?;
+        f.write_all(data)?;
+        if mtime_ms > 0 {
+            let _ = f.set_times(std::fs::FileTimes::new().set_modified(mtime(mtime_ms)));
+        }
+        Ok(())
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&target);
+        return res;
+    }
+    if !direct {
+        if let Err(e) = std::fs::rename(&target, path) {
+            if cfg!(windows) && path.exists() {
+                std::fs::remove_file(path)?;
+                std::fs::rename(&target, path)?;
+            } else {
+                let _ = std::fs::remove_file(&target);
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn download_small(sh: &Shared, item: &Item, final_path: &Path) -> Result<u64, TransferError> {
+    if item.size <= BUFFERED_MAX {
+        return download_buffered(sh, item, final_path).await;
+    }
     let url = url_for(sh, &item.key).await?;
     let mut resp = sh.ctx.client.get(&url, None).await?;
     let tmp = temp_path(final_path);
