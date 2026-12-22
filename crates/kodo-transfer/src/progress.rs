@@ -30,6 +30,9 @@ pub struct Progress {
     pub move_failed: AtomicU64,
     pub move_ns: AtomicU64,
     pub move_error: Mutex<Option<String>>,
+    /// 正在写盘的文件数，以及最近一次写盘完成的时间。用来发现目标盘卡住（拔出、休眠、被占用）。
+    pub disk_busy: AtomicU64,
+    pub disk_last_done: Mutex<Option<Instant>>,
     speed: Mutex<SpeedState>,
     /// 正在传输的文件（key, 已传, 总大小），最多保留 20 个用于界面展示。
     pub current: Mutex<Vec<(String, u64, u64)>>,
@@ -66,6 +69,8 @@ pub struct ProgressSnapshot {
     pub move_failed: u64,
     pub avg_move_ms: f64,
     pub move_error: Option<String>,
+    /// 有文件在写盘或等写盘、但已经这么多秒没有完成任何一次写盘。0 表示正常。
+    pub disk_stall_secs: u64,
     pub current: Vec<(String, u64, u64)>,
 }
 
@@ -136,7 +141,38 @@ impl Progress {
             move_failed: self.move_failed.load(Ordering::Relaxed),
             avg_move_ms: avg_ms(&self.move_ns, &self.moved_files),
             move_error: self.move_error.lock().clone(),
+            disk_stall_secs: self.disk_stall_secs(),
             current: self.current.lock().clone(),
+        }
+    }
+
+    /// 开始一次写盘。
+    pub fn disk_begin(&self) {
+        let mut last = self.disk_last_done.lock();
+        if self.disk_busy.fetch_add(1, Ordering::Relaxed) == 0 && last.is_none() {
+            *last = Some(Instant::now());
+        }
+    }
+
+    /// 一次写盘结束（成功或失败）。
+    pub fn disk_end(&self) {
+        self.disk_busy.fetch_sub(1, Ordering::Relaxed);
+        *self.disk_last_done.lock() = Some(Instant::now());
+    }
+
+    fn disk_stall_secs(&self) -> u64 {
+        if self.disk_busy.load(Ordering::Relaxed) == 0 {
+            return 0;
+        }
+        let s = self
+            .disk_last_done
+            .lock()
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0);
+        if s >= 10 {
+            s
+        } else {
+            0
         }
     }
 
@@ -157,5 +193,23 @@ impl Progress {
     pub fn track_end(&self, key: &str) {
         let mut c = self.current.lock();
         c.retain(|e| e.0 != key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn disk_stall_reported_only_while_writes_hang() {
+        let p = Progress::default();
+        assert_eq!(p.snapshot().disk_stall_secs, 0);
+        p.disk_begin();
+        assert_eq!(p.snapshot().disk_stall_secs, 0);
+        *p.disk_last_done.lock() = Some(Instant::now() - Duration::from_secs(15));
+        assert!(p.snapshot().disk_stall_secs >= 15);
+        p.disk_end();
+        assert_eq!(p.snapshot().disk_stall_secs, 0);
     }
 }

@@ -179,6 +179,10 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <div class="tile"><span>{{ t("transfers.stat.skipped") }}</span><b class="num">{{ num(c.skipped) }}</b></div>
         <div class="tile" :class="{ warn: c.remote_deleted }"><span>{{ t("transfers.stat.remoteDeleted") }}</span><b class="num">{{ num(c.remote_deleted) }}</b></div>
       </div>
+      <div v-if="running && p && (p.disk_stall_secs ?? 0) > 0" class="stall">
+        <Icon name="alert" :size="15" />
+        <span>{{ t("diag.stall", { n: p.disk_stall_secs }) }}</span>
+      </div>
       <div v-if="running && p && (p.avg_net_ms || p.avg_disk_ms)" class="split" :class="{ warn: diskBound }">
         <Icon :name="diskBound ? 'alert' : 'clock'" :size="14" />
         <span>{{ t("diag.live", { net: p.avg_net_ms ?? 0, disk: p.avg_disk_ms ?? 0, wait: p.disk_waiting ?? 0 }) }}</span>
@@ -302,6 +306,7 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
 .split { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); flex-wrap: wrap; }
 .split.warn { color: var(--warn); }
+.stall { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .banner { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px; overflow-wrap: anywhere; }
 .banner.danger { background: var(--danger-bg); color: var(--danger); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }

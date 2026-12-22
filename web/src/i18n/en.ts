@@ -125,7 +125,7 @@ export default {
     live: "{pending} waiting to move · {moved} moved · {ms} ms per file", liveFailed: "{n} failed to move",
   },
   diag: {
-    button: "Diagnose speed", title: "Speed diagnosis",
+    stall: "The destination disk has not finished a single write for {n} s, and downloads are waiting on it. Check that the external drive is still connected and opens in File Explorer; if not, pause the task, reconnect the drive and resume.", button: "Diagnose speed", title: "Speed diagnosis",
     intro: "Checks the disk and port behind the save location, then measures disk writes and network downloads separately to show what is slow. Takes about 30 seconds; remote data is only read and test files are deleted afterwards.",
     runningWarn: "The task is running and will compete for bandwidth and disk, so results will be low. Pause the task for accurate numbers.",
     running: "Checking the disk, testing write and download speed…",
@@ -143,5 +143,5 @@ export default {
     optionalTitle: "Version {v} is available", later: "Later", upgrade: "Save and update", downloading: "Downloading {p}",
     installing: "Installing…", openPage: "Open download page", notes: "What's new",
   },
-  units: { perSec: "/s", eta: { s: "{n}s", m: "{n}m", h: "{n}h" } },
+  units: { perSec: "/s", eta: { s: "{n}s", m: "{n}m", h: "{n}h", d: "{n}d" } },
 };

@@ -25,7 +25,10 @@ export function duration(sec: number, t: (k: string, v: Record<string, unknown>)
   if (!isFinite(sec) || sec <= 0) return "—";
   if (sec < 60) return t("units.eta.s", { n: Math.ceil(sec) });
   if (sec < 3600) return t("units.eta.m", { n: Math.ceil(sec / 60) });
-  return t("units.eta.h", { n: (sec / 3600).toFixed(1) });
+  if (sec < 86400 * 2) return t("units.eta.h", { n: (sec / 3600).toFixed(1) });
+  // 速度接近 0 时算出来的几百年没有意义
+  if (sec > 86400 * 365) return "—";
+  return t("units.eta.d", { n: (sec / 86400).toFixed(1) });
 }
 
 export function baseName(key: string): string {

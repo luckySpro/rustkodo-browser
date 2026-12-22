@@ -125,7 +125,7 @@ export default {
     live: "待轉存 {pending} 個 · 已轉存 {moved} 個 · 平均 {ms} 毫秒/個", liveFailed: "{n} 個轉存失敗",
   },
   diag: {
-    button: "速度診斷", title: "速度診斷",
+    stall: "目標磁碟已經 {n} 秒沒有完成任何一次寫入，下載在等它。請確認外接硬碟還連著、在檔案總管裡能開啟；如果打不開，先暫停任務，重新插拔後再繼續。", button: "速度診斷", title: "速度診斷",
     intro: "檢測儲存位置所在的磁碟和介面，分別測磁碟寫入和網路下載的速度，判斷慢在哪裡。大約需要 30 秒，只讀遠端，磁碟測試檔案測完即刪。",
     runningWarn: "任務正在執行，測速會和它搶頻寬與磁碟，結果偏低。想要準確結果可以先暫停任務。",
     running: "正在檢測磁碟、測試寫入和下載速度…",
@@ -143,5 +143,5 @@ export default {
     optionalTitle: "發現新版本 {v}", later: "以後再說", upgrade: "儲存並升級", downloading: "正在下載 {p}",
     installing: "正在安裝…", openPage: "前往下載頁面", notes: "更新內容",
   },
-  units: { perSec: "/秒", eta: { s: "{n} 秒", m: "{n} 分", h: "{n} 小時" } },
+  units: { perSec: "/秒", eta: { s: "{n} 秒", m: "{n} 分", h: "{n} 小時", d: "{n} 天" } },
 };
