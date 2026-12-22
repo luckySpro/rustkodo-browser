@@ -299,3 +299,38 @@ fn bulk_insert_is_fast_and_counts_stay_consistent() {
     assert_eq!(page.items.len(), 10);
     assert_eq!(page.total, 100_000);
 }
+
+/// 大文件很少时，大文件池领取不能扫遍所有待下载条目。
+#[test]
+fn large_claim_does_not_scan_all_pending() {
+    let (_d, m) = new_manifest();
+    let g = m.begin_generation(&["a/".into()]).unwrap();
+    let n = 200_000usize;
+    for chunk in (0..n).collect::<Vec<_>>().chunks(5000) {
+        let objs: Vec<_> = chunk
+            .iter()
+            .map(|i| obj(&format!("a/f{i:07}"), 1000, "e"))
+            .collect();
+        m.apply_list_page(g, "a/", &objs, &[], Some("x"), false)
+            .unwrap();
+    }
+    m.apply_list_page(g, "a/", &[obj("a/zbig", 64 << 20, "e")], &[], None, false)
+        .unwrap();
+    let t = std::time::Instant::now();
+    let big = m.claim(8, 16 << 20, u64::MAX).unwrap();
+    let first = t.elapsed();
+    assert_eq!(big.len(), 1);
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        assert!(m.claim(8, 16 << 20, u64::MAX).unwrap().is_empty());
+    }
+    let per = t.elapsed() / 20;
+    // 走 (state, size) 索引时是微秒级；走 (state, id) 要把 20 万条全扫一遍
+    assert!(
+        per < std::time::Duration::from_millis(5),
+        "每次领取 {per:?}（首次含建索引 {first:?}）"
+    );
+    let small = m.claim(256, 0, 16 << 20).unwrap();
+    assert_eq!(small.len(), 256);
+    assert_eq!(small[0].key, "a/f0000000");
+}

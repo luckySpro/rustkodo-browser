@@ -208,6 +208,9 @@ pub struct Manifest {
     path: Arc<PathBuf>,
     writer: Arc<Mutex<Connection>>,
     reader: Arc<Mutex<Connection>>,
+    /// 大文件池领取用的 (state, size) 索引是否已建。旧清单在第一次领取时补建
+    /// （几千万条约需几十秒），不放在打开时，免得拖慢软件启动。
+    claim_index: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Manifest {
@@ -265,6 +268,7 @@ impl Manifest {
             path: Arc::new(path.to_path_buf()),
             writer: Arc::new(Mutex::new(w)),
             reader: Arc::new(Mutex::new(r)),
+            claim_index: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -438,12 +442,28 @@ impl Manifest {
     /// 领取一批 pending 条目并置为 running。`min_size`/`max_size` 用于区分大小文件池。
     pub fn claim(&self, limit: usize, min_size: u64, max_size: u64) -> Result<Vec<Item>> {
         let mut c = self.writer.lock();
+        if !self.claim_index.load(std::sync::atomic::Ordering::Relaxed) {
+            c.execute_batch("CREATE INDEX IF NOT EXISTS item_state_size ON item(state, size);")?;
+            self.claim_index
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let tx = c.transaction()?;
         let items = {
             let mut st = tx.prepare_cached(
-                "SELECT id, key, size, etag, mtime, storage_class, state, attempts, error_code, error_message,
-                        local_rel_path, bytes_done, updated_at
-                 FROM item WHERE state = 0 AND size >= ?1 AND size < ?2 ORDER BY id LIMIT ?3",
+                // 两个池各用合适的索引：小文件池按 id 顺序取（item_state_id），
+                // 大文件池按大小范围取（item_state_size）。大文件很少时，若也走 (state, id)
+                // 就要把几千万个待下载条目扫一遍才凑够一批，而且全程占着写连接，拖住整个任务。
+                if min_size > 0 {
+                    "SELECT id, key, size, etag, mtime, storage_class, state, attempts, error_code, error_message,
+                            local_rel_path, bytes_done, updated_at
+                     FROM item INDEXED BY item_state_size
+                     WHERE state = 0 AND size >= ?1 AND size < ?2 ORDER BY id LIMIT ?3"
+                } else {
+                    "SELECT id, key, size, etag, mtime, storage_class, state, attempts, error_code, error_message,
+                            local_rel_path, bytes_done, updated_at
+                     FROM item INDEXED BY item_state_id
+                     WHERE state = 0 AND size >= ?1 AND size < ?2 ORDER BY id LIMIT ?3"
+                },
             )?;
             let rows = st
                 .query_map(
