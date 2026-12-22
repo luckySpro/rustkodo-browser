@@ -183,7 +183,8 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <Icon name="alert" :size="15" />
         <span>{{ t("diag.stall", { n: p.disk_stall_secs }) }}</span>
       </div>
-      <div v-if="running && p && (p.avg_net_ms || p.avg_disk_ms)" class="split" :class="{ warn: diskBound }">
+      <!-- 运行时这一行始终占位，数值没有时显示 0，避免整块区域随刷新忽高忽低 -->
+      <div v-if="running && p" class="split" :class="{ warn: diskBound }">
         <Icon :name="diskBound ? 'alert' : 'clock'" :size="14" />
         <span>{{ t("diag.live", { net: p.avg_net_ms ?? 0, disk: p.avg_disk_ms ?? 0, wait: p.disk_waiting ?? 0 }) }}</span>
         <b v-if="diskBound">{{ t("diag.liveDiskBound") }}</b>
@@ -193,12 +194,14 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
         <span>{{ t("save.live", { pending: (p.move_pending ?? 0).toLocaleString(), moved: (p.moved_files ?? 0).toLocaleString(), ms: p.avg_move_ms ?? 0 }) }}</span>
         <b v-if="(p.move_failed ?? 0) > 0" :title="p.move_error ?? ''">{{ t("save.liveFailed", { n: p.move_failed }) }}</b>
       </div>
-      <div v-if="running && p?.current.length" class="current">
+      <!-- 正在传输的文件固定 4 行：小文件一闪而过，行数随刷新变化会让下面的内容上下跳 -->
+      <div v-if="running && p" class="current">
         <div v-for="[k, done, size] in p.current.slice(0, 4)" :key="k" class="cur">
           <span class="ellipsis mono">{{ k }}</span>
           <div class="mini"><i :style="{ width: pct(done, size) + '%' }" /></div>
           <span class="num muted">{{ bytes(done) }} / {{ bytes(size) }}</span>
         </div>
+        <div v-for="i in 4 - Math.min(4, p.current.length)" :key="'blank' + i" class="cur blank" aria-hidden="true"><span>&nbsp;</span></div>
       </div>
     </section>
 
@@ -328,6 +331,8 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
 .current { display: flex; flex-direction: column; gap: 6px; }
 .cur { display: grid; grid-template-columns: minmax(0, 1fr) 120px 150px; gap: 10px; align-items: center; font-size: 12px; }
 .cur .num { text-align: right; }
+.cur { min-height: 18px; }
+.cur.blank { visibility: hidden; }
 .mini { height: 4px; border-radius: 2px; background: var(--inset); overflow: hidden; }
 .mini i { display: block; height: 100%; background: var(--info); }
 .tabs { flex: none; }
