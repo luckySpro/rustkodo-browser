@@ -90,7 +90,16 @@ jobs:
             if (process.env.PUBKEY) c.plugins.updater.pubkey = process.env.PUBKEY;
             fs.writeFileSync(p, JSON.stringify(c, null, 2));
           ' "${{ inputs.version }}"
-          sed -i.bak -E '0,/^version = ".*"/s//version = "${{ inputs.version }}"/' Cargo.toml && rm Cargo.toml.bak
+          # 用 node 改 Cargo.toml：macOS 自带的 BSD sed 不支持 `0,/re/` 地址，会静默不改，导致 Mac 包里的程序仍报旧版本
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const t = fs.readFileSync("Cargo.toml", "utf8");
+            const out = t.replace(/(\[workspace\.package\][^\[]*?\nversion = )"[^"]*"/, `$1"${v}"`);
+            if (out === t && !t.includes(`version = "${v}"`)) { console.error("没能改写 Cargo.toml 的版本号"); process.exit(1); }
+            fs.writeFileSync("Cargo.toml", out);
+          ' "${{ inputs.version }}"
+          grep -A3 '^\[workspace.package\]' Cargo.toml | grep -q "^version = \"${{ inputs.version }}\"" || { echo "::error::Cargo.toml 版本号没有改成 ${{ inputs.version }}"; exit 1; }
           if grep -q REPLACE_WITH_MINISIGN_PUBLIC_KEY src-tauri/tauri.conf.json; then echo "::warning::tauri.conf.json 没有升级公钥，本次安装包不具备升级能力"; fi
       - name: Updater config (only with signing key)
         id: updcfg
@@ -134,7 +143,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: cli-${{ matrix.target }}
-      - run: cargo build --locked --release -p kodo-cli --target ${{ matrix.target }}
+      - name: Set version
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const t = fs.readFileSync("Cargo.toml", "utf8");
+            fs.writeFileSync("Cargo.toml", t.replace(/(\[workspace\.package\][^\[]*?\nversion = )"[^"]*"/, `$1"${v}"`));
+          ' "${{ inputs.version }}"
+          grep -A3 '^\[workspace.package\]' Cargo.toml | grep -q "^version = \"${{ inputs.version }}\""
+      - run: cargo build --release -p kodo-cli --target ${{ matrix.target }}
       - name: Upload CLI
         shell: bash
         env:
