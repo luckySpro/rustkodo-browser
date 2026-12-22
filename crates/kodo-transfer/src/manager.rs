@@ -673,7 +673,19 @@ impl TaskManager {
 
     pub fn list(&self) -> Vec<TaskSummary> {
         let ids: Vec<String> = self.tasks.lock().keys().cloned().collect();
-        let mut out: Vec<TaskSummary> = ids.iter().filter_map(|id| self.summary(id).ok()).collect();
+        let mut out: Vec<TaskSummary> = ids
+            .iter()
+            .filter_map(|id| {
+                // 清单库正忙时偶尔读取失败：稍等再试一次，仍失败才从这次的列表里略过
+                self.summary(id)
+                    .or_else(|_| {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        self.summary(id)
+                    })
+                    .map_err(|e| tracing::warn!(task = %id, "读取任务摘要失败: {e}"))
+                    .ok()
+            })
+            .collect();
         out.sort_by_key(|t| std::cmp::Reverse(t.meta.created_at));
         out
     }

@@ -7,7 +7,7 @@ import SaveModeField from "../SaveModeField.vue";
 import ManifestTable from "./ManifestTable.vue";
 import DiagnoseDialog from "./DiagnoseDialog.vue";
 import { call, openPath, pickSaveFile, type ErrorGroup, type ItemState, type TaskSummary, type TransferOptions } from "../../lib/api";
-import { errText, refreshTasks, toast } from "../../lib/store";
+import { errText, forgetTask, refreshTasks, tabMemory, toast } from "../../lib/store";
 import { bytes, date, duration, num, pct } from "../../lib/format";
 
 const props = defineProps<{ task: TaskSummary }>();
@@ -15,7 +15,9 @@ const emit = defineEmits<{ back: [] }>();
 const { t } = useI18n();
 
 type Tab = "manifest" | "failed" | "deleted" | "options";
-const tab = ref<Tab>("manifest");
+// 选中的选项卡按任务记住：列表刷新导致组件重建时不会跳回第一个选项卡
+const tab = ref<Tab>(tabMemory.get(props.task.meta.id) ?? "manifest");
+watch(tab, (v) => tabMemory.set(props.task.meta.id, v));
 const stateFilter = ref<ItemState | null>(null);
 const search = ref("");
 const errors = ref<ErrorGroup[]>([]);
@@ -81,7 +83,8 @@ async function exportCsv(state: ItemState | null) {
 }
 async function remove() {
   confirm.value = null;
-  await act(() => call("task_remove", { id: m.value.id }));
+  const id = m.value.id;
+  await act(async () => { await call("task_remove", { id }); forgetTask(id); });
   emit("back");
 }
 async function deleteLocal() {
@@ -101,13 +104,23 @@ async function loadErrors() {
 }
 watch(() => [tab.value, c.value.failed], () => tab.value === "failed" && loadErrors());
 onMounted(() => {
-  if (c.value.failed && !running.value) tab.value = "failed";
+  if (!tabMemory.has(m.value.id) && c.value.failed && !running.value) tab.value = "failed";
 });
 
 // 任务选项
+// 列表每秒刷新一次，只有服务端的选项真的变了、且用户没有未保存的修改时才同步，避免选中的保存方式被刷回去
 const o = reactive<TransferOptions>({ ...m.value.options });
-watch(() => m.value.options, (v) => Object.assign(o, v));
-const saveOptions = () => act(() => call("task_update_options", { id: m.value.id, options: { ...o } }), () => t("settings.saved"));
+const serverOpts = computed(() => JSON.stringify(m.value.options));
+let synced = serverOpts.value;
+const dirty = computed(() => JSON.stringify(o) !== synced);
+watch(serverOpts, (v) => {
+  if (!dirty.value) Object.assign(o, JSON.parse(v));
+  synced = v;
+});
+const saveOptions = () => act(async () => {
+  await call("task_update_options", { id: m.value.id, options: { ...o } });
+  synced = JSON.stringify(o);
+}, () => t("settings.saved"));
 
 const statusKey = computed(() => (props.task.queued && !running.value ? "queued" : m.value.status === "completed" && c.value.failed + c.value.need_restore > 0 ? "partial" : m.value.status));
 const version = computed(() => `${m.value.status}:${c.value.done}:${c.value.failed}:${c.value.pending}:${c.value.remote_deleted}`);
