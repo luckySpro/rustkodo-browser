@@ -125,7 +125,7 @@ export default {
     live: "待转存 {pending} 个 · 已转存 {moved} 个 · 平均 {ms} 毫秒/个", liveFailed: "{n} 个转存失败",
   },
   diag: {
-    button: "速度诊断", title: "速度诊断",
+    stall: "目标盘已经 {n} 秒没有完成任何一次写入，下载在等它。请确认移动硬盘还连着、在资源管理器里能打开；如果打不开，先暂停任务，重新插拔后再继续。", button: "速度诊断", title: "速度诊断",
     intro: "检测保存位置所在的磁盘和接口，分别测磁盘写入和网络下载的速度，判断慢在哪里。大约需要 30 秒，只读远端，磁盘测试文件测完即删。",
     runningWarn: "任务正在运行，测速会和它抢带宽与磁盘，结果偏低。想要准确结果可以先暂停任务。",
     running: "正在检测磁盘、测试写入和下载速度…",
@@ -143,5 +143,5 @@ export default {
     optionalTitle: "发现新版本 {v}", later: "以后再说", upgrade: "保存并升级", downloading: "正在下载 {p}",
     installing: "正在安装…", openPage: "前往下载页面", notes: "更新内容",
   },
-  units: { perSec: "/秒", eta: { s: "{n} 秒", m: "{n} 分", h: "{n} 小时" } },
+  units: { perSec: "/秒", eta: { s: "{n} 秒", m: "{n} 分", h: "{n} 小时", d: "{n} 天" } },
 };

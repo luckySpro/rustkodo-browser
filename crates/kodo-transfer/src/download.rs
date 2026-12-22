@@ -496,9 +496,10 @@ async fn download_buffered(
     // 暂存区里必须只有完整文件（转存线程会搬走它看到的每个文件），所以暂存时总是先写临时文件再改名
     let direct = sh.opts.overwrite != OverwritePolicy::Never && sh.stage.is_none();
     let ms = item.mtime_ms;
-    tokio::task::spawn_blocking(move || write_whole(&path, &buf, direct, ms))
-        .await
-        .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))??;
+    p.disk_begin();
+    let r = tokio::task::spawn_blocking(move || write_whole(&path, &buf, direct, ms)).await;
+    p.disk_end();
+    r.map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))??;
     p.disk_ns
         .fetch_add(t1.elapsed().as_nanos() as u64, Ordering::Relaxed);
     p.disk_files.fetch_add(1, Ordering::Relaxed);
@@ -519,7 +520,9 @@ async fn download_to_archive(
     let n = buf.len() as u64;
     let p = &sh.ctx.progress;
     p.disk_waiting.fetch_add(1, Ordering::Relaxed);
+    p.disk_begin();
     let r = w.append(rel.replace('\\', "/"), buf, item.mtime_ms).await;
+    p.disk_end();
     p.disk_waiting.fetch_sub(1, Ordering::Relaxed);
     let volume = r.map_err(TransferError::Io)?;
     Ok((n, Some(volume)))

@@ -107,6 +107,7 @@ export interface ProgressSnapshot {
   move_failed?: number;
   avg_move_ms?: number;
   move_error?: string | null;
+  disk_stall_secs?: number;
   current: [string, number, number][];
 }
 

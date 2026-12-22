@@ -69,9 +69,29 @@ export async function saveSettings(s: Settings) {
 }
 
 let pollTimer: number | undefined;
+/** 任务详情里选中的选项卡，按任务 id 记住。 */
+export const tabMemory = new Map<string, any>();
+/** 任务连续几次没出现在列表里。清单库正忙时某次读取可能失败，偶尔缺一次不代表任务被删了。 */
+const misses = new Map<string, number>();
+/** 已确认删除的任务，不再保留。 */
+export function forgetTask(id: string) {
+  misses.delete(id);
+  tabMemory.delete(id);
+  store.tasks = store.tasks.filter((t) => t.meta.id !== id);
+}
 export async function refreshTasks() {
   try {
-    store.tasks = await call<TaskSummary[]>("tasks_list");
+    const fresh = await call<TaskSummary[]>("tasks_list");
+    const seen = new Set(fresh.map((t) => t.meta.id));
+    for (const id of seen) misses.delete(id);
+    // 刚才还在、这次缺席的任务先保留最多 3 次，避免详情页被关掉重建（选项卡跳回第一个、未保存的选项丢失）
+    const kept = store.tasks.filter((t) => {
+      if (seen.has(t.meta.id)) return false;
+      const n = (misses.get(t.meta.id) ?? 0) + 1;
+      misses.set(t.meta.id, n);
+      return n <= 3;
+    });
+    store.tasks = kept.length ? [...fresh, ...kept].sort((a, b) => b.meta.created_at - a.meta.created_at) : fresh;
   } catch {
     /* 下次再试 */
   }
