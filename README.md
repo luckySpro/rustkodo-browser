@@ -20,8 +20,8 @@
 
 | | |
 | --- | --- |
-| ![文件浏览](docs/screenshots/files-light.png) 文件浏览：多选、目录直接下载 | ![传输中心](docs/screenshots/transfer-live-light.png) 传输中心：实时速度、并发、清单分页 |
-| ![深色](docs/screenshots/transfer-live-dark.png) 深色主题 | ![失败聚合](docs/screenshots/transfer-failed.png) 失败按原因聚合，给出处理建议 |
+| ![文件浏览](docs/screenshots/files-light.png) 文件浏览：多选、目录直接下载 | ![传输中心](docs/screenshots/transfer-live-light.png) 传输中心：实时速度、并发、清单分页；顶部标出当前位置（传输 › 下载 › 任务 › 选项卡） |
+| ![深色](docs/screenshots/transfer-live-dark.png) 深色主题：点暂停后显示"正在暂停" | ![失败聚合](docs/screenshots/transfer-failed.png) 失败按原因聚合，给出处理建议 |
 | ![同步删除确认](docs/screenshots/transfer-deleted-confirm.png) 远端已删除：输入数量确认后才删除本地 | ![下载对话框](docs/screenshots/download-dialog.png) 下载选项 |
 | ![设置](docs/screenshots/settings-transfer.png) 传输设置 | ![账号](docs/screenshots/setup.png) 添加账号（公有云 / 私有云 / S3 兼容） |
 | ![速度诊断](docs/screenshots/diagnose-light.png) 速度诊断：目标盘类型、USB 版本、磁盘与网络分别测速 | ![速度诊断深色](docs/screenshots/diagnose-dark.png) 诊断结论与建议（深色） |

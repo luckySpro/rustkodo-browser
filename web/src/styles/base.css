@@ -84,7 +84,9 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
   border: 0; background: none; padding: 8px 12px; cursor: pointer; color: var(--text-2);
   border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; gap: 6px; align-items: center;
 }
-.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.tabs button { border-radius: 6px 6px 0 0; }
+.tabs button:hover { color: var(--text); background: var(--inset); }
+.tabs button.on { color: var(--accent); border-bottom: 3px solid var(--accent); background: var(--accent-soft); font-weight: 600; }
 
 .bar { height: 6px; border-radius: 3px; background: var(--inset); overflow: hidden; position: relative; }
 .bar > i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 3px; transition: width .3s; }

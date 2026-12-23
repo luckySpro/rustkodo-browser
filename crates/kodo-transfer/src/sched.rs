@@ -14,6 +14,9 @@ use crate::limiter::Aimd;
 use crate::RunContext;
 
 const CLAIM_BATCH: usize = 256;
+/// 暂停后最多等进行中的文件这么久。卡在写盘（移动硬盘掉线、休眠）的文件不再等，
+/// 它们在清单里仍是未完成，下次继续时重新下载。
+const PAUSE_GRACE: Duration = Duration::from_secs(8);
 
 #[allow(clippy::too_many_arguments)]
 pub async fn pool<S, F, Fut>(
@@ -92,5 +95,14 @@ pub async fn pool<S, F, Fut>(
             while set.try_join_next().is_some() {}
         }
     }
-    while set.join_next().await.is_some() {}
+    if !ctx.cancel.is_cancelled() {
+        while set.join_next().await.is_some() {}
+        return;
+    }
+    let drain = async { while set.join_next().await.is_some() {} };
+    if tokio::time::timeout(PAUSE_GRACE, drain).await.is_err() {
+        tracing::warn!(left = set.len(), "暂停时仍有文件没收尾，不再等待");
+        set.abort_all();
+        ctx.progress.active.store(0, Ordering::Relaxed);
+    }
 }

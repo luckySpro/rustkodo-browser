@@ -562,43 +562,92 @@ async fn update_install(
     st: State<'_, AppState>,
 ) -> R<()> {
     st.mgr.pause_all();
+    // 暂停有收尾上限，这里再兜底：目标盘卡死时也不让升级一直等下去
     for t in st.mgr.list() {
-        st.mgr.wait_idle(&t.meta.id).await;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            st.mgr.wait_idle(&t.meta.id),
+        )
+        .await;
     }
     #[cfg(desktop)]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let mut builder = app.updater_builder();
+        // 官方源在国内经常连不上或很慢：检查和下载都依次尝试官方源和镜像，签名照常校验
+        let mut endpoints: Vec<url::Url> = Vec::new();
         if let Ok(base) = std::env::var("RUSTKODO_UPDATE_BASE") {
             if base.starts_with("http") {
-                let url = format!("{base}/latest.json")
-                    .parse()
-                    .map_err(|e: url::ParseError| e.to_string())?;
-                builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
+                endpoints.push(
+                    format!("{base}/latest.json")
+                        .parse()
+                        .map_err(|e: url::ParseError| e.to_string())?,
+                );
             }
         }
-        let updater = builder.build().map_err(|e| e.to_string())?;
-        let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        if endpoints.is_empty() {
+            for base in update::SOURCES {
+                endpoints.push(
+                    format!("{base}/latest.json")
+                        .parse()
+                        .map_err(|e: url::ParseError| e.to_string())?,
+                );
+            }
+        }
+        let updater = app
+            .updater_builder()
+            .endpoints(endpoints)
+            .map_err(|e| e.to_string())?
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let Some(mut update) = updater
+            .check()
+            .await
+            .map_err(|e| format!("读取升级信息失败（官方源和镜像都没连上）: {e}"))?
+        else {
             return Err("没有可用的更新".into());
         };
-        let mut downloaded = 0u64;
-        let mut started = false;
+        let mut errors = Vec::new();
+        let mut bytes = None;
+        for url in update::download_candidates(&update.download_url) {
+            update.download_url = url.clone();
+            // 下载整个安装包允许慢一些
+            update.timeout = Some(std::time::Duration::from_secs(15 * 60));
+            let mut downloaded = 0u64;
+            let mut started = false;
+            let ch = on_event.clone();
+            let res = update
+                .download(
+                    |chunk, total| {
+                        if !started {
+                            let _ = ch.send(UpdateProgress::Started { total });
+                            started = true;
+                        }
+                        downloaded += chunk as u64;
+                        let _ = ch.send(UpdateProgress::Progress { downloaded });
+                    },
+                    || {},
+                )
+                .await;
+            match res {
+                Ok(b) => {
+                    bytes = Some(b);
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!(%url, "下载升级包失败: {e}");
+                    errors.push(format!("{}: {e}", url.host_str().unwrap_or("")));
+                }
+            }
+        }
+        let Some(bytes) = bytes else {
+            return Err(format!("下载升级包失败：{}", errors.join("；")));
+        };
+        let _ = on_event.send(UpdateProgress::Finished);
+        // Windows 上安装程序会接管并关闭本程序，装完自动重新打开
         update
-            .download_and_install(
-                |chunk, total| {
-                    if !started {
-                        let _ = on_event.send(UpdateProgress::Started { total });
-                        started = true;
-                    }
-                    downloaded += chunk as u64;
-                    let _ = on_event.send(UpdateProgress::Progress { downloaded });
-                },
-                || {
-                    let _ = on_event.send(UpdateProgress::Finished);
-                },
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            .install(bytes)
+            .map_err(|e| format!("安装升级包失败: {e}"))?;
         app.restart();
     }
     #[allow(unreachable_code)]

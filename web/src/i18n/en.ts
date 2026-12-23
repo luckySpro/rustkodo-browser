@@ -54,10 +54,10 @@ export default {
     title: "Transfers", all: "All", downloads: "Downloads", uploads: "Uploads", startAll: "Start all", pauseAll: "Pause all",
     newFromList: "Download from list", empty: "No transfers yet", emptyHint: "Select files or folders in Files and click Download.",
     pick: "Select a task on the left to see details",
-    status: { partial: "Some failed", created: "Waiting", running: "Running", paused: "Paused", completed: "Completed", error: "Error", queued: "Queued", listing: "Listing" },
+    status: { pausing: "Pausing", partial: "Some failed", created: "Waiting", running: "Running", paused: "Paused", completed: "Completed", error: "Error", queued: "Queued", listing: "Listing" },
     stat: { total: "Total", done: "Done", failed: "Failed", skipped: "Skipped", remain: "Remaining", remoteDeleted: "Deleted remotely", speed: "Speed", fps: "files/s", eta: "ETA", concurrency: "Concurrency", listed: "Listed" },
     act: {
-      start: "Start", pause: "Pause", resume: "Resume", sync: "Sync changes", verify: "Verify local", verifyStrict: "Strict verify (hash)",
+      start: "Start", pause: "Pause", pausing: "Pausing…", resume: "Resume", sync: "Sync changes", verify: "Verify local", verifyStrict: "Strict verify (hash)",
       retry: "Retry failed", export: "Export manifest", remove: "Remove task", reveal: "Open folder",
     },
     tab: { manifest: "Manifest", failed: "Failures", deleted: "Deleted remotely", options: "Task options", live: "Live" },

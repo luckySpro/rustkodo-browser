@@ -38,12 +38,13 @@ watch(shown, (list) => {
 
 function statusKey(s: TaskSummary) {
   if (s.queued && s.meta.status !== "running") return "queued";
+  if (s.meta.status === "running" && s.progress?.pausing) return "pausing";
   if (s.meta.status === "running" && s.progress?.listing && !s.counts.total) return "listing";
   if (s.meta.status === "completed" && s.counts.failed + s.counts.need_restore > 0) return "partial";
   return s.meta.status;
 }
 function statusPill(s: TaskSummary) {
-  return ({ running: "info", listing: "info", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", partial: "warn", error: "danger" } as Record<string, string>)[statusKey(s)];
+  return ({ running: "info", listing: "info", pausing: "warn", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", partial: "warn", error: "danger" } as Record<string, string>)[statusKey(s)];
 }
 
 async function all(cmd: "tasks_start_all" | "tasks_pause_all") {
@@ -112,7 +113,8 @@ const counts = computed(() => ({
 .items { flex: 1; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-height: 0; }
 .task { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius); text-decoration: none; color: var(--text); border: 1px solid transparent; }
 .task:hover { background: var(--inset); }
-.task.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.task.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.task.on .tname { color: var(--accent); }
 .top { gap: 6px; }
 .kind { color: var(--accent); }
 .tname { flex: 1; font-weight: 600; }

@@ -218,19 +218,34 @@ pub async fn run(ctx: RunContext) -> RunResult {
     tokio::join!(small, large);
     progress_conc.abort();
     // 先存本地再转存：等暂存区搬空（暂停时立即返回，剩下的下次接着搬）
+    // 暂停时目标盘可能已经卡住：收尾各步最多等一会儿，不让"暂停"一直没反应
+    let paused = ctx.cancel.is_cancelled();
+    let grace = |secs: u64| {
+        if paused {
+            Duration::from_secs(secs)
+        } else {
+            Duration::MAX
+        }
+    };
     if let Some(st) = &stage {
-        st.finish().await;
+        if tokio::time::timeout(grace(10), st.finish()).await.is_err() {
+            tracing::warn!("暂停时转存没在 10 秒内停下，剩下的下次继续");
+        }
     }
     let mut archive_error = None;
     if let Some(w) = &archive {
-        if let Err(e) = w.finish().await {
-            archive_error = Some(format!("关闭打包文件失败: {e}"));
+        match tokio::time::timeout(grace(10), w.finish()).await {
+            Ok(Err(e)) => archive_error = Some(format!("关闭打包文件失败: {e}")),
+            Ok(Ok(())) => {}
+            // 打包文件末尾可能不完整，下次开始时会修整
+            Err(_) => tracing::warn!("暂停时打包文件没在 10 秒内关闭"),
         }
     }
 
-    let list_result = list_handle
-        .await
-        .unwrap_or(ListOutcome::Failed("列举任务异常退出".into()));
+    let list_result = match tokio::time::timeout(grace(10), list_handle).await {
+        Ok(r) => r.unwrap_or(ListOutcome::Failed("列举任务异常退出".into())),
+        Err(_) => ListOutcome::Cancelled,
+    };
     drop(shared);
     recorder.finish().await;
     let _ = ctx.manifest.recover_running();

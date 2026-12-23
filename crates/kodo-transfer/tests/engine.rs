@@ -725,3 +725,57 @@ async fn archive_mode_packs_small_files_and_resumes() {
     // 打包保存不支持逐个校验
     assert!(mgr.verify_local(&id, false).await.is_err());
 }
+
+/// 进行中的请求一直不返回时（网络或目标盘卡住），暂停也要在十几秒内生效，并且界面能马上看到"正在暂停"。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pause_is_responsive_when_requests_hang() {
+    let m = MockServer::start("ak", "sk").await.unwrap();
+    m.state
+        .generate("b", (0..300).map(|i| (format!("h/f{i:04}"), 1024)));
+    m.state.faults.write().latency_ms = 5;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider(&m.base_url), false).unwrap();
+    let mut rx = mgr.subscribe();
+    let mut o = opts(&m, "b");
+    o.concurrency = 8;
+    o.max_concurrency = 8;
+    let id = mgr
+        .create_download(
+            NewDownload {
+                profile_id: "p".into(),
+                bucket: "b".into(),
+                region: String::new(),
+                keys: vec!["h/".into()],
+                dest: dir.path().join("out").to_string_lossy().into(),
+                options: o,
+                name: None,
+            },
+            true,
+        )
+        .unwrap();
+    loop {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if mgr.summary(&id).unwrap().counts.done >= 10 {
+            break;
+        }
+    }
+    // 之后的请求都卡 2 分钟
+    m.state.faults.write().latency_ms = 120_000;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let t = std::time::Instant::now();
+    mgr.pause(&id).unwrap();
+    let s = mgr.summary(&id).unwrap();
+    assert!(
+        s.progress.map(|p| p.pausing).unwrap_or(true),
+        "暂停后应立即标记为正在暂停"
+    );
+    assert_eq!(wait_finished(&mgr, &mut rx, &id).await, RunResult::Paused);
+    assert!(
+        t.elapsed() < Duration::from_secs(15),
+        "暂停用了 {:?}",
+        t.elapsed()
+    );
+    let s = mgr.summary(&id).unwrap();
+    assert_eq!(s.counts.running, 0);
+    assert_eq!(s.meta.status, kodo_core::TaskStatus::Paused);
+}

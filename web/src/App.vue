@@ -49,11 +49,11 @@ async function switchTo(id: string) {
       </div>
       <nav>
         <RouterLink to="/files" class="nav"><Icon name="folder" /> {{ t("nav.files") }}</RouterLink>
-        <RouterLink to="/transfers" class="nav">
+        <RouterLink to="/transfers" class="nav" :class="{ 'router-link-active': $route.path.startsWith('/transfers') }">
           <Icon name="layers" /> {{ t("nav.transfers") }}
           <span v-if="runningCount" class="badge num">{{ runningCount }}</span>
         </RouterLink>
-        <RouterLink to="/settings" class="nav"><Icon name="settings" /> {{ t("nav.settings") }}</RouterLink>
+        <RouterLink to="/settings" class="nav" :class="{ 'router-link-active': $route.path.startsWith('/settings') }"><Icon name="settings" /> {{ t("nav.settings") }}</RouterLink>
       </nav>
       <div v-if="globalSpeed.down || globalSpeed.up" class="speed num">
         <div><Icon name="arrowDown" :size="13" /> {{ bytes(globalSpeed.down) }}{{ t("units.perSec") }}</div>
@@ -91,7 +91,8 @@ async function switchTo(id: string) {
 nav { display: flex; flex-direction: column; gap: 2px; }
 .nav { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--text-2); text-decoration: none; }
 .nav:hover { background: var(--surface); }
-.nav.router-link-active { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: var(--shadow); }
+.nav.router-link-active { background: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: var(--shadow); }
+.nav.router-link-active .badge { background: var(--on-accent); color: var(--accent); }
 .badge { margin-left: auto; background: var(--accent); color: var(--on-accent); border-radius: 999px; font-size: 11px; padding: 0 7px; line-height: 18px; }
 .speed { margin: 10px 8px 0; padding: 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; color: var(--text-2); display: flex; flex-direction: column; gap: 4px; }
 .speed div { display: flex; align-items: center; gap: 6px; }
@@ -110,6 +111,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   .brand, .speed, .spacer, .account { display: none; }
   nav { flex-direction: row; flex: 1; justify-content: space-around; }
   .nav { flex-direction: column; gap: 2px; font-size: 11px; padding: 6px 12px; position: relative; }
+  .nav.router-link-active { background: none; color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); border-radius: 0; }
   .badge { position: absolute; top: 0; right: 2px; }
 }
 </style>

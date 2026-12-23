@@ -63,6 +63,8 @@ function counts(p: Partial<StateCounts>): StateCounts {
 }
 
 let tick = 0;
+// 演示"正在暂停"：点暂停后保持几秒
+let pausingUntil = 0;
 const t0 = now - 6 * 60_000;
 function meta(id: string, name: string, kind: "download" | "upload", status: TaskSummary["meta"]["status"], extra: Partial<TaskSummary["meta"]> = {}) {
   return {
@@ -82,7 +84,7 @@ function tasks(): TaskSummary[] {
       counts: counts({ done, running: running ? 128 : 0, pending: running ? 1_000_000 - done - 128 - 37 : 0, failed: 37, skipped: 1204, bytes_total: 512e9, bytes_done: done * 512_000 }),
       progress: running ? {
         bytes_per_sec: 86_500_000 + (tick % 5) * 3_000_000, files_per_sec: 1320 + (tick % 7) * 40, session_bytes: 38e9,
-        session_files: done - 400_000, listing: done <= 700_000, listed_objects: Math.min(1_000_000, 800_000 + tick * 9000), active: 412, concurrency: 512, avg_net_ms: 186.4, avg_disk_ms: 3.2, disk_waiting: 0, move_pending: 18_420 + (tick % 9) * 35, moved_files: done - 430_000, move_failed: 0, avg_move_ms: 24.6,
+        session_files: done - 400_000, listing: done <= 700_000, listed_objects: Math.min(1_000_000, 800_000 + tick * 9000), active: 412, concurrency: 512, avg_net_ms: 186.4, avg_disk_ms: 3.2, disk_waiting: 0, move_pending: 18_420 + (tick % 9) * 35, moved_files: done - 430_000, move_failed: 0, avg_move_ms: 24.6, pausing: Date.now() < pausingUntil,
         current: [
           ["photos/2024/raw/DSC_08812.NEF", 21_000_000, 48_000_000],
           ["photos/2024/IMG_20240611_093012.jpg", 1_200_000, 2_400_000],
@@ -192,6 +194,7 @@ export async function demoInvoke(cmd: string, a: Record<string, any>): Promise<u
         ],
         sample_files: 600, sample_avg_kb: 48,
       };
+    case "task_pause": pausingUntil = Date.now() + 4000; return null;
     case "task_retry_failed": return 37;
     case "task_export": return 1000;
     case "task_delete_remote_deleted": return a.expected;
