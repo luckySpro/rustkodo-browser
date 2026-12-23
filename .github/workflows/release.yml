@@ -71,6 +71,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
+      # 打 DMG 时 hdiutil 偶尔报 "couldn't eject disk - Resource busy"：
+      # 构建机上 Spotlight 索引和 XProtect 扫描会占着刚挂载的临时磁盘，先关掉
+      - if: runner.os == 'macOS'
+        run: |
+          sudo mdutil -a -i off || true
+          sudo pkill -9 XProtect || true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
