@@ -250,7 +250,7 @@ function onOpDone() {
             <option v-for="b in buckets" :key="b.name" :value="b.name">{{ b.name }}</option>
           </select>
           <nav class="crumbs">
-            <button class="crumb" @click="openPrefix('')"><Icon name="bucket" :size="14" /> {{ store.bucket }}</button>
+            <button class="crumb" :title="t('files.root')" @click="openPrefix('')"><Icon name="bucket" :size="14" /> {{ store.bucket }}<span v-if="!crumbs.length" class="lvl">{{ t("files.root") }}</span></button>
             <template v-for="c in crumbs" :key="c.prefix">
               <Icon name="chevron" :size="12" class="muted" />
               <button class="crumb" @click="openPrefix(c.prefix)">{{ c.name }}</button>
@@ -352,7 +352,7 @@ function onOpDone() {
 .blist { flex: 1; padding: 0 8px 12px; display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .bitem { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; border: 0; background: none; cursor: pointer; text-align: left; color: var(--text-2); min-width: 0; }
 .bitem:hover { background: var(--inset); }
-.bitem.on { background: var(--accent-soft); color: var(--accent); }
+.bitem.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .bname { font-weight: 600; color: var(--text); }
 .bitem.on .bname { color: var(--accent); }
 .bmeta { font-size: 11px; }
@@ -361,7 +361,8 @@ function onOpDone() {
 .crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; flex-wrap: wrap; }
 .crumb { border: 0; background: none; padding: 4px 6px; border-radius: 6px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; color: var(--text-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb:hover { background: var(--inset); color: var(--text); }
-.crumb:last-child { color: var(--text); font-weight: 600; }
+.crumb:last-child { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.crumb .lvl { font-size: 11px; color: var(--text-3); font-weight: 400; }
 .split { display: inline-flex; }
 .split .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .split .btn:last-child { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }

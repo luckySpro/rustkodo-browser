@@ -71,7 +71,11 @@ async function act(fn: () => Promise<unknown>, ok?: (r: any) => string) {
 }
 
 const start = () => act(() => call("task_start", { id: m.value.id }));
-const pause = () => act(() => call("task_pause", { id: m.value.id }));
+// 点下去立刻显示"正在暂停"，等后台把进行中的文件收尾；任务停下后自动恢复
+const pauseClicked = ref("");
+const pausing = computed(() => running.value && (!!p.value?.pausing || pauseClicked.value === m.value.id));
+watch(running, (r) => { if (!r) pauseClicked.value = ""; });
+const pause = () => { pauseClicked.value = m.value.id; return act(() => call("task_pause", { id: m.value.id })); };
 const sync = () => act(() => call("task_sync", { id: m.value.id }), () => t("transfers.syncStarted"));
 const verify = (strict: boolean) =>
   act(() => call<number>("task_verify", { id: m.value.id, strict }), (n: number) => (n ? t("transfers.verifyResult", { n }) : t("transfers.noVerifyIssue")));
@@ -122,9 +126,9 @@ const saveOptions = () => act(async () => {
   synced = JSON.stringify(o);
 }, () => t("settings.saved"));
 
-const statusKey = computed(() => (props.task.queued && !running.value ? "queued" : m.value.status === "completed" && c.value.failed + c.value.need_restore > 0 ? "partial" : m.value.status));
+const statusKey = computed(() => (props.task.queued && !running.value ? "queued" : pausing.value ? "pausing" : m.value.status === "completed" && c.value.failed + c.value.need_restore > 0 ? "partial" : m.value.status));
 const version = computed(() => `${m.value.status}:${c.value.done}:${c.value.failed}:${c.value.pending}:${c.value.remote_deleted}`);
-const pill = computed(() => ({ running: "info", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", partial: "warn", error: "danger" } as Record<string, string>)[statusKey.value]);
+const pill = computed(() => ({ running: "info", pausing: "warn", queued: "neutral", created: "neutral", paused: "warn", completed: "ok", partial: "warn", error: "danger" } as Record<string, string>)[statusKey.value]);
 const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.list_done && c.value.remote_deleted > 0 && !running.value);
 </script>
 
@@ -133,12 +137,14 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
     <header class="dh">
       <button class="btn ghost sm icon back" :aria-label="t('common.back')" @click="emit('back')"><Icon name="chevron" :size="14" style="transform: rotate(180deg)" /></button>
       <div class="grow">
+        <div class="where muted"><span>{{ t("nav.transfers") }}</span><Icon name="chevron" :size="11" /><span>{{ m.kind === "download" ? t("transfers.downloads") : t("transfers.uploads") }}</span><Icon name="chevron" :size="11" /><b class="ellipsis">{{ m.name }}</b><template v-if="tab"><Icon name="chevron" :size="11" /><span>{{ t(`transfers.tab.${tab}`) }}</span></template></div>
         <div class="row"><h2 class="ellipsis">{{ m.name }}</h2><span class="pill" :class="pill">{{ t(`transfers.status.${statusKey}`) }}</span>
           <span v-if="m.list_generation > 1" class="pill neutral">{{ t("transfers.generation", { n: m.list_generation }) }}</span></div>
         <div class="path row muted"><span class="ellipsis mono" :title="from">{{ from }}</span><Icon name="chevron" :size="12" /><span class="ellipsis mono" :title="to">{{ to }}</span></div>
       </div>
       <div class="acts">
-        <button v-if="running || task.queued" class="btn" :disabled="busy" @click="pause"><Icon name="pause" /> {{ t("transfers.act.pause") }}</button>
+        <button v-if="pausing" class="btn" disabled><span class="spin" aria-hidden="true" /> {{ t("transfers.act.pausing") }}</button>
+        <button v-else-if="running || task.queued" class="btn" :disabled="busy" @click="pause"><Icon name="pause" /> {{ t("transfers.act.pause") }}</button>
         <button v-else-if="m.status === 'completed' && c.failed + c.need_restore" class="btn primary" :disabled="busy" @click="retryFailed"><Icon name="refresh" /> {{ t("transfers.act.retry") }}</button>
         <button v-else-if="m.status !== 'completed'" class="btn primary" :disabled="busy" @click="start"><Icon name="play" /> {{ m.status === "created" ? t("transfers.act.start") : t("transfers.act.resume") }}</button>
         <button class="btn" :class="{ primary: m.status === 'completed' && !(c.failed + c.need_restore) }" :disabled="busy || running" :title="t('transfers.syncHint')" @click="sync"><Icon name="sync" /> {{ t("transfers.act.sync") }}</button>
@@ -307,7 +313,9 @@ const canDeleteLocal = computed(() => m.value.kind === "download" && m.value.lis
 .menu button:disabled { opacity: .45; cursor: not-allowed; }
 .menu button.danger { color: var(--danger); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
-.split { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); flex-wrap: wrap; }
+.split { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); flex-wrap: nowrap; }
+.split > span { min-width: 0; }
+.split > :first-child { flex: none; }
 .split.warn { color: var(--warn); }
 .stall { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .banner { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px; overflow-wrap: anywhere; }
@@ -365,4 +373,8 @@ input[type="range"] { accent-color: var(--accent); }
   .cur .num { display: none; }
   .search { width: 100%; }
 }
+.spin { display: inline-block; width: 13px; height: 13px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: td-spin 0.8s linear infinite; }
+@keyframes td-spin { to { transform: rotate(360deg); } }
+.where { display: flex; align-items: center; gap: 4px; font-size: 11px; min-width: 0; margin-bottom: 2px; }
+.where b { color: var(--text-2); font-weight: 600; max-width: 260px; }
 </style>

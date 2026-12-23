@@ -359,13 +359,17 @@ impl TaskManager {
     pub fn pause(&self, id: &str) -> Result<(), String> {
         let m = self.manifest(id)?;
         self.queue.lock().retain(|x| x != id);
-        let running = self
-            .tasks
-            .lock()
-            .get(id)
-            .and_then(|e| e.running.as_ref().map(|r| r.cancel.clone()));
+        let running = self.tasks.lock().get(id).and_then(|e| {
+            e.running
+                .as_ref()
+                .map(|r| (r.cancel.clone(), r.progress.clone()))
+        });
         match running {
-            Some(c) => c.cancel(),
+            Some((c, p)) => {
+                // 先让界面显示"正在暂停"，再通知各环节收尾
+                p.pausing.store(true, std::sync::atomic::Ordering::Relaxed);
+                c.cancel();
+            }
             None => {
                 let _ = m.update_meta(|meta| {
                     if meta.status != TaskStatus::Completed {

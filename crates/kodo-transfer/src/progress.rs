@@ -33,6 +33,8 @@ pub struct Progress {
     /// 正在写盘的文件数，以及最近一次写盘完成的时间。用来发现目标盘卡住（拔出、休眠、被占用）。
     pub disk_busy: AtomicU64,
     pub disk_last_done: Mutex<Option<Instant>>,
+    /// 用户已点暂停，正在等进行中的文件收尾。
+    pub pausing: AtomicBool,
     speed: Mutex<SpeedState>,
     /// 正在传输的文件（key, 已传, 总大小），最多保留 20 个用于界面展示。
     pub current: Mutex<Vec<(String, u64, u64)>>,
@@ -71,6 +73,8 @@ pub struct ProgressSnapshot {
     pub move_error: Option<String>,
     /// 有文件在写盘或等写盘、但已经这么多秒没有完成任何一次写盘。0 表示正常。
     pub disk_stall_secs: u64,
+    #[serde(default)]
+    pub pausing: bool,
     pub current: Vec<(String, u64, u64)>,
 }
 
@@ -142,6 +146,7 @@ impl Progress {
             avg_move_ms: avg_ms(&self.move_ns, &self.moved_files),
             move_error: self.move_error.lock().clone(),
             disk_stall_secs: self.disk_stall_secs(),
+            pausing: self.pausing.load(Ordering::Relaxed),
             current: self.current.lock().clone(),
         }
     }

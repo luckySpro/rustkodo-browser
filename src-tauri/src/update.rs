@@ -10,6 +10,19 @@ const OFFICIAL: &str = "https://github.com/luckySpro/rustkodo-browser/releases/l
 const MIRROR: &str =
     "https://gh-proxy.com/https://github.com/luckySpro/rustkodo-browser/releases/latest/download";
 const MAX_BYTES: usize = 64 * 1024;
+/// 升级信息与安装包的来源，按顺序尝试。
+pub const SOURCES: [&str; 2] = [OFFICIAL, MIRROR];
+
+/// 安装包下载地址：先原地址，GitHub 地址再加一个镜像。签名在下载后校验，镜像只负责传输。
+pub fn download_candidates(url: &url::Url) -> Vec<url::Url> {
+    let mut out = vec![url.clone()];
+    if url.host_str() == Some("github.com") {
+        if let Ok(m) = format!("https://gh-proxy.com/{url}").parse() {
+            out.push(m);
+        }
+    }
+    out
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Policy {
@@ -258,5 +271,25 @@ mod tests {
         assert!(verify_policy(&pk, body, &sig).is_err());
         assert!(verify_policy("not-base64!", body, &sig).is_err());
         assert!(verify_policy(&pk, body, "garbage").is_err());
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    #[test]
+    fn github_downloads_get_a_mirror() {
+        let u: url::Url = "https://github.com/a/b/releases/download/v1/x.exe"
+            .parse()
+            .unwrap();
+        let c = download_candidates(&u);
+        assert_eq!(c.len(), 2);
+        assert_eq!(
+            c[1].as_str(),
+            "https://gh-proxy.com/https://github.com/a/b/releases/download/v1/x.exe"
+        );
+        let other: url::Url = "http://127.0.0.1:9/x.exe".parse().unwrap();
+        assert_eq!(download_candidates(&other).len(), 1);
     }
 }

@@ -108,6 +108,7 @@ export interface ProgressSnapshot {
   avg_move_ms?: number;
   move_error?: string | null;
   disk_stall_secs?: number;
+  pausing?: boolean;
   current: [string, number, number][];
 }
 
