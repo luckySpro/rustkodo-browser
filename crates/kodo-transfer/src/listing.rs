@@ -256,7 +256,7 @@ async fn list_one_page(
     Ok(())
 }
 
-async fn with_retry<T, F, Fut>(ctx: &RunContext, mut f: F) -> Result<T, ClientError>
+pub(crate) async fn with_retry<T, F, Fut>(ctx: &RunContext, mut f: F) -> Result<T, ClientError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, ClientError>>,

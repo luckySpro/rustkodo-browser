@@ -66,11 +66,12 @@ pub async fn run(ctx: RunContext) -> RunResult {
     // 预检下载地址：没有指定域名且该区域没有 S3 端点时，改用空间绑定的第一个域名；
     // 仍不可用则整个任务报错，而不是让每个文件各自失败。
     if opts.domain.as_deref().unwrap_or("").is_empty() {
-        if let Err(e) = ctx
-            .client
-            .download_url(&meta.bucket, "probe", None, 60)
-            .await
-        {
+        let probe = || ctx.client.download_url(&meta.bucket, "probe", None, 60);
+        if let Err(e) = crate::listing::with_retry(&ctx, probe).await {
+            if ctx.cancel.is_cancelled() {
+                let _ = ctx.manifest.update_meta(|m| m.status = TaskStatus::Paused);
+                return RunResult::Paused;
+            }
             if e.is_retryable() {
                 return RunResult::Error {
                     message: format!("无法获取下载地址: {e}"),
