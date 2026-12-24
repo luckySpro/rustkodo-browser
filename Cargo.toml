@@ -65,6 +65,8 @@ async-trait = "0.1"
 csv = "1"
 walkdir = "2"
 dirs = "6"
+mime_guess = "2"
+md-5 = "0.10"
 
 [profile.release]
 lto = "thin"

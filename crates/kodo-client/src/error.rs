@@ -90,6 +90,10 @@ impl ClientError {
 
     pub fn from_status(status: u16, body: &str) -> Self {
         let message = extract_error_message(body);
+        // 归档对象未解冻时，各家都用 403 InvalidObjectState，不能当成没有权限
+        if body.contains("<Code>InvalidObjectState</Code>") {
+            return ClientError::NeedRestore;
+        }
         match status {
             401 | 403 => ClientError::Auth(message),
             404 | 612 => ClientError::NotFound,
@@ -110,10 +114,21 @@ fn extract_error_message(body: &str) -> String {
     }
     if let (Some(a), Some(b)) = (body.find("<Message>"), body.find("</Message>")) {
         if a < b {
-            return body[a + 9..b].to_string();
+            let msg = &body[a + 9..b];
+            return match error_code(body) {
+                Some(code) => format!("{code}: {msg}"),
+                None => msg.to_string(),
+            };
         }
     }
     body.chars().take(300).collect()
+}
+
+/// S3 风格错误响应里的 `<Code>`。
+pub(crate) fn error_code(body: &str) -> Option<&str> {
+    let a = body.find("<Code>")? + 6;
+    let b = body[a..].find("</Code>")? + a;
+    Some(&body[a..b])
 }
 
 impl From<reqwest::Error> for ClientError {
@@ -152,6 +167,20 @@ mod tests {
                 "<Error><Message>archive file is not restored</Message></Error>"
             ),
             ClientError::NeedRestore
+        ));
+        assert!(matches!(
+            ClientError::from_status(
+                403,
+                "<Error><Code>InvalidObjectState</Code><Message>x</Message></Error>"
+            ),
+            ClientError::NeedRestore
+        ));
+        assert!(matches!(
+            ClientError::from_status(
+                403,
+                "<Error><Code>SignatureDoesNotMatch</Code><Message>no</Message></Error>"
+            ),
+            ClientError::Auth(m) if m == "SignatureDoesNotMatch: no"
         ));
     }
 }

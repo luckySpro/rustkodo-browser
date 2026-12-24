@@ -48,7 +48,7 @@ pub struct DiskBench {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NetBench {
-    /// “七牛 S3 源站” 或绑定域名。
+    /// “对象存储源站” 或绑定域名。
     pub label: String,
     pub host: String,
     pub files: u32,
@@ -197,7 +197,7 @@ fn conclude(
     if let (Some(src), true) = (src, net.len() > 1) {
         if n.host != src.host && n.files_per_sec > src.files_per_sec * 1.3 {
             tips.push(format!(
-                "绑定域名 {} 比七牛源站快 {:.0}%：可在任务选项的“下载域名”里填它（走 CDN 可能产生 CDN 流量费用）。",
+                "绑定域名 {} 比源站快 {:.0}%：可在任务选项的“下载域名”里填它（走 CDN 可能产生 CDN 流量费用）。",
                 n.host,
                 (n.files_per_sec / src.files_per_sec.max(0.01) - 1.0) * 100.0
             ));
@@ -262,7 +262,7 @@ pub async fn net_bench(
     concurrency: usize,
 ) -> NetBench {
     let label = match domain {
-        None => "七牛源站（S3 端点）".to_string(),
+        None => "对象存储源站".to_string(),
         Some(d) => format!("绑定域名 {d}"),
     };
     let mut host = domain.unwrap_or_default().to_string();

@@ -1,4 +1,4 @@
-//! rustkodo：七牛 Kodo 批量传输命令行。
+//! bucketferry：多云对象存储批量传输命令行。
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -7,22 +7,22 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use kodo_client::{Client, ClientConfig, Credentials, Mode};
+use kodo_client::{Client, ClientConfig, Credentials, Mode, Provider};
 use kodo_core::{ItemState, OverwritePolicy, SaveMode, TransferOptions};
 use kodo_transfer::manager::{NewDownload, NewUpload, TaskEvent};
 use kodo_transfer::{RunResult, TaskManager, TaskSummary};
 
 #[derive(Parser)]
 #[command(
-    name = "rustkodo",
+    name = "bucketferry",
     version,
-    about = "七牛 Kodo 海量文件下载/上传（清单续传、增量同步）"
+    about = "多云对象存储海量文件下载/上传（清单续传、增量同步）"
 )]
 struct Cli {
     #[command(flatten)]
     conn: Conn,
     /// 任务清单目录
-    #[arg(long, global = true, env = "RUSTKODO_DATA_DIR")]
+    #[arg(long, global = true, env = "BUCKETFERRY_DATA_DIR")]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
@@ -30,17 +30,27 @@ struct Cli {
 
 #[derive(Args, Clone)]
 struct Conn {
-    #[arg(long, global = true, env = "RUSTKODO_AK", hide_env_values = true)]
+    #[arg(long, global = true, env = "BUCKETFERRY_AK", hide_env_values = true)]
     ak: Option<String>,
-    #[arg(long, global = true, env = "RUSTKODO_SK", hide_env_values = true)]
+    #[arg(long, global = true, env = "BUCKETFERRY_SK", hide_env_values = true)]
     sk: Option<String>,
     /// UC 地址（私有云）
-    #[arg(long, global = true, env = "RUSTKODO_UC_URL", default_value = kodo_client::DEFAULT_UC_URL)]
+    #[arg(long, global = true, env = "BUCKETFERRY_UC_URL", default_value = kodo_client::DEFAULT_UC_URL)]
     uc_url: String,
-    /// S3 兼容模式端点（设置后使用 S3 模式）
-    #[arg(long, global = true, env = "RUSTKODO_S3_ENDPOINT")]
+    /// 平台：qiniu（默认）、aliyun、tencent、aws、huawei、volcengine、baidu、cloudflare、
+    /// google、backblaze、wasabi、digitalocean、minio、custom
+    #[arg(long, global = true, env = "BUCKETFERRY_PROVIDER")]
+    provider: Option<String>,
+    /// S3 端点（平台自带端点时不用填；只填端点不填平台按“其它 S3 兼容存储”处理）
+    #[arg(long, global = true, env = "BUCKETFERRY_S3_ENDPOINT")]
     s3_endpoint: Option<String>,
-    #[arg(long, global = true, env = "RUSTKODO_S3_REGION")]
+    /// 默认区域，如 cn-hangzhou、ap-guangzhou、us-east-1；各空间的实际区域自动识别
+    #[arg(
+        long,
+        global = true,
+        env = "BUCKETFERRY_S3_REGION",
+        visible_alias = "region"
+    )]
     s3_region: Option<String>,
     #[arg(long, global = true)]
     s3_path_style: bool,
@@ -201,30 +211,36 @@ enum Cmd {
     Rm { id: String },
 }
 
-fn client_config(c: &Conn) -> ClientConfig {
-    ClientConfig {
-        mode: if c.s3_endpoint.is_some() {
+fn client_config(c: &Conn) -> Result<ClientConfig> {
+    let provider = match c.provider.as_deref() {
+        Some("qiniu" | "kodo") => None,
+        Some(p) => Some(p.parse::<Provider>().map_err(|e| anyhow!(e))?),
+        None => c.s3_endpoint.as_ref().map(|_| Provider::Custom),
+    };
+    Ok(ClientConfig {
+        mode: if provider.is_some() {
             Mode::S3
         } else {
             Mode::Kodo
         },
+        provider: provider.unwrap_or_default(),
         uc_url: c.uc_url.clone(),
         s3_endpoint: c.s3_endpoint.clone(),
         s3_region: c.s3_region.clone(),
         s3_path_style: c.s3_path_style,
         transfer_connections: c.connections,
         ..Default::default()
-    }
+    })
 }
 
 fn make_client(c: &Conn) -> Result<Client> {
     let ak =
         c.ak.clone()
-            .ok_or_else(|| anyhow!("缺少 AccessKey（--ak 或环境变量 RUSTKODO_AK）"))?;
+            .ok_or_else(|| anyhow!("缺少 AccessKey（--ak 或环境变量 BUCKETFERRY_AK）"))?;
     let sk =
         c.sk.clone()
-            .ok_or_else(|| anyhow!("缺少 SecretKey（--sk 或环境变量 RUSTKODO_SK）"))?;
-    Ok(Client::new(client_config(c), Credentials::new(ak, sk))?)
+            .ok_or_else(|| anyhow!("缺少 SecretKey（--sk 或环境变量 BUCKETFERRY_SK）"))?;
+    Ok(Client::new(client_config(c)?, Credentials::new(ak, sk))?)
 }
 
 fn print_diag(r: &kodo_transfer::diag::DiagReport) {
@@ -377,7 +393,7 @@ async fn watch(
         let id = id.to_string();
         tokio::spawn(async move {
             if tokio::signal::ctrl_c().await.is_ok() {
-                eprintln!("\n正在暂停，进度已保存，可用 `rustkodo resume {id}` 继续…");
+                eprintln!("\n正在暂停，进度已保存，可用 `bucketferry resume {id}` 继续…");
                 let _ = mgr.pause(&id);
             }
         })
@@ -407,11 +423,29 @@ async fn watch(
     Ok(result)
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// 改名前的环境变量 `RUSTKODO_*` 继续有效；同时设置时以 `BUCKETFERRY_*` 为准。
+fn adopt_legacy_env() {
+    for (k, v) in std::env::vars_os() {
+        let Some(name) = k.to_str().and_then(|k| k.strip_prefix("RUSTKODO_")) else {
+            continue;
+        };
+        let new = format!("BUCKETFERRY_{name}");
+        if std::env::var_os(&new).is_none() {
+            std::env::set_var(new, v);
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    // 必须在启动运行时（多线程）之前
+    adopt_legacy_env();
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+async fn run() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("RUSTKODO_LOG")
+            tracing_subscriber::EnvFilter::try_from_env("BUCKETFERRY_LOG")
                 .unwrap_or_else(|_| "warn".into()),
         )
         .with_writer(std::io::stderr)
@@ -592,7 +626,7 @@ fn finish(r: RunResult) -> Result<()> {
     match r {
         RunResult::Completed { failed: 0 } => Ok(()),
         RunResult::Completed { failed } => {
-            eprintln!("{failed} 个文件失败，可用 `rustkodo retry <id>` 重试或 `rustkodo export <id> f.csv --state failed` 查看");
+            eprintln!("{failed} 个文件失败，可用 `bucketferry retry <id>` 重试或 `bucketferry export <id> f.csv --state failed` 查看");
             std::process::exit(2)
         }
         RunResult::Paused => std::process::exit(130),

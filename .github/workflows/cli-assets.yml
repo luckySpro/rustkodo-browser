@@ -1,6 +1,6 @@
 name: CLI assets
 
-# 为已发布的版本补传 rustkodo 命令行二进制（从该版本的标签构建）。
+# 为已发布的版本补传命令行二进制（从该版本的标签构建）。
 on:
   workflow_dispatch:
     inputs:
@@ -40,8 +40,11 @@ jobs:
         run: |
           tag="${{ inputs.tag }}"
           id=$(gh api "repos/${{ github.repository }}/releases/tags/$tag" --jq .id)
-          name="rustkodo-${tag#v}-${{ matrix.target }}${{ matrix.ext }}"
-          cp "target/${{ matrix.target }}/release/rustkodo${{ matrix.ext }}" "$name"
+          # v0.1.x 的标签里命令行还叫 rustkodo
+          bin=bucketferry
+          [ -f "target/${{ matrix.target }}/release/$bin${{ matrix.ext }}" ] || bin=rustkodo
+          name="$bin-${tag#v}-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/$bin${{ matrix.ext }}" "$name"
           old=$(gh api "repos/${{ github.repository }}/releases/$id/assets" --jq ".[] | select(.name==\"$name\") | .id")
           if [ -n "$old" ]; then gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$old"; fi
           curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \

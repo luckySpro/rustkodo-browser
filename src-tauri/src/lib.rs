@@ -1,4 +1,4 @@
-//! RustKodo Browser 桌面端：Tauri 命令即本地 API，所有输入在 Rust 端校验。
+//! BucketFerry 云渡 桌面端：Tauri 命令即本地 API，所有输入在 Rust 端校验。
 
 mod ops;
 mod profiles;
@@ -157,7 +157,10 @@ fn profile_set_domain(
             return Err("域名需以 http:// 或 https:// 开头".into());
         }
     }
-    st.profiles.set_bucket_domain(&id, &bucket, domain)
+    st.profiles.set_bucket_domain(&id, &bucket, domain)?;
+    // 客户端里带着域名配置（阿里云只能用自定义域名访问时会用到），下次使用时重建
+    st.clients.lock().remove(&id);
+    Ok(())
 }
 
 // ---------------- 空间与文件 ----------------
@@ -654,6 +657,7 @@ async fn update_install(
     Err("当前平台请前往下载页面更新".into())
 }
 
+/// 数据目录沿用改名前的 `RustKodo`：账号、任务清单和设置都在这里，换目录会让老用户的数据“消失”。
 fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("RUSTKODO_DATA_DIR") {
         return PathBuf::from(d);
@@ -783,5 +787,5 @@ pub fn run() {
             update_install,
         ])
         .run(tauri::generate_context!())
-        .expect("启动 RustKodo 失败");
+        .expect("启动 BucketFerry 失败");
 }

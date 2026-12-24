@@ -23,7 +23,7 @@ pub fn encode_path(s: &str) -> String {
     utf8_percent_encode(s, S3_PATH).to_string()
 }
 
-fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
+pub(crate) fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut m = HmacSha256::new_from_slice(key).expect("hmac");
     m.update(data);
     m.finalize().into_bytes().to_vec()
@@ -46,7 +46,7 @@ pub struct SignedHeaders {
     pub content_sha256: String,
 }
 
-fn fmt_dates(now: OffsetDateTime) -> (String, String) {
+pub(crate) fn fmt_dates(now: OffsetDateTime) -> (String, String) {
     let f = time::macros::format_description!("[year][month][day]T[hour][minute][second]Z");
     let amz = now.format(&f).expect("date");
     (amz[..8].to_string(), amz)

@@ -162,7 +162,12 @@ fn parse_cursor(id: &str) -> (&str, Option<&str>) {
 /// 第一页之后把剩余部分按首字符切成多个区间并行列举。
 ///
 /// `last_key` 是第一页最后一个 key（下一页从它之后开始）。返回 (游标 id, 起始 marker)。
-fn split_ranges(prefix: &str, last_key: &str, next_marker: &str) -> Vec<(String, String)> {
+fn split_ranges(
+    prefix: &str,
+    last_key: &str,
+    next_marker: &str,
+    marker_before: impl Fn(&str) -> String,
+) -> Vec<(String, String)> {
     let Some(ch) = last_key.strip_prefix(prefix).and_then(|r| r.chars().next()) else {
         return Vec::new();
     };
@@ -179,10 +184,9 @@ fn split_ranges(prefix: &str, last_key: &str, next_marker: &str) -> Vec<(String,
         let hi = bounds.get(i + 1).map(|c| c.to_string()).unwrap_or_default();
         // 从 lo 之前的最大可能 key 之后开始，确保恰好等于 prefix+lo 的 key 也被列到
         let pred = char::from_u32(*lo as u32 - 1).unwrap_or(*lo);
-        let start = format!("{prefix}{pred}\u{10FFFF}");
         out.push((
             format!("{prefix}{RANGE_SEP}{hi}"),
-            kodo_client::marker::marker_after(&start),
+            marker_before(&format!("{prefix}{pred}")),
         ));
     }
     out
@@ -217,12 +221,19 @@ async fn list_one_page(
         }
     }
 
-    // 普通目录的第一页就满了：按首字符拆成多个区间并行列举（仅七牛原生模式）
+    // 普通目录的第一页就满了：按首字符拆成多个区间并行列举
     let mut split = Vec::new();
-    if range_hi.is_none() && marker.is_none() && ctx.client.mode() == kodo_client::Mode::Kodo {
+    if range_hi.is_none() && marker.is_none() && ctx.client.can_split_listing() {
         if let Some(nm) = next.as_deref() {
-            if let Some(last) = kodo_client::marker::marker_key(nm) {
-                split = split_ranges(prefix, &last, nm);
+            let last = if ctx.client.mode() == kodo_client::Mode::Kodo {
+                // 七牛 marker 格式不是公开约定，解不开就退回顺序列举
+                kodo_client::marker::marker_key(nm)
+            } else {
+                let o = objects.last().map(|o| o.key.as_str());
+                o.max(subs.last().map(String::as_str)).map(String::from)
+            };
+            if let Some(last) = last {
+                split = split_ranges(prefix, &last, nm, |k| ctx.client.marker_before(k));
             }
         }
     }
@@ -245,7 +256,7 @@ async fn list_one_page(
     Ok(())
 }
 
-async fn with_retry<T, F, Fut>(ctx: &RunContext, mut f: F) -> Result<T, ClientError>
+pub(crate) async fn with_retry<T, F, Fut>(ctx: &RunContext, mut f: F) -> Result<T, ClientError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, ClientError>>,
@@ -272,7 +283,8 @@ mod split_tests {
 
     #[test]
     fn ranges_cover_rest_without_gaps() {
-        let r = split_ranges("d/", "d/c123", "M");
+        let after = |k: &str| kodo_client::marker::marker_after(&format!("{k}\u{10FFFF}"));
+        let r = split_ranges("d/", "d/c123", "M", after);
         // 第一段从原 marker 继续，上界是 'd'
         assert_eq!(r[0], (format!("d/{RANGE_SEP}d"), "M".to_string()));
         // 每段上界依次递增，最后一段无上界
@@ -285,6 +297,6 @@ mod split_tests {
         // 区间 [d, e) 的起点在 "d/c\u{10FFFF}" 之后，"d/d" 本身会被列到
         let k = kodo_client::marker::marker_key(&r[1].1).unwrap();
         assert!(k.as_str() < "d/d" && k.as_str() > "d/czzzz");
-        assert!(split_ranges("d/", "d/~x", "M").is_empty());
+        assert!(split_ranges("d/", "d/~x", "M", after).is_empty());
     }
 }

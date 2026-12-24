@@ -10,6 +10,7 @@ import LinkDialog from "../components/LinkDialog.vue";
 import BucketDialog from "../components/BucketDialog.vue";
 import { call, isTauri, pickFiles, type BucketInfo, type ListPage, type OpKind, type RemoteObject } from "../lib/api";
 import { activeProfile, errText, store, toast } from "../lib/store";
+import { isFrozen, storageClasses } from "../lib/providers";
 import { baseName, bytes, date } from "../lib/format";
 
 const { t } = useI18n();
@@ -178,7 +179,7 @@ async function upload(directory: boolean) {
 
 function fileIcon(r: Row) {
   if (r.dir) return "folder";
-  if (r.obj && (r.obj.storage_class === 2 || r.obj.storage_class === 3)) return "snow";
+  if (r.obj && isFrozen(r.obj.storage_class)) return "snow";
   const k = r.key.toLowerCase();
   if (/\.(jpe?g|png|gif|webp|bmp|svg|heic|nef|raw)$/.test(k)) return "image";
   if (/\.(mp4|mov|avi|mkv|webm)$/.test(k)) return "video";
@@ -287,7 +288,7 @@ function onOpDone() {
                 <span v-else class="ellipsis selectable">{{ baseName(item.key) }}</span>
               </span>
               <span class="c-size num muted">{{ item.dir ? "—" : bytes(item.obj?.size) }}</span>
-              <span class="c-type"><span v-if="item.obj" class="pill" :class="item.obj.storage_class >= 2 ? 'info' : item.obj.storage_class === 1 ? 'warn' : 'neutral'">{{ t(`storage.${item.obj.storage_class}`) }}</span></span>
+              <span class="c-type"><span v-if="item.obj" class="pill" :class="isFrozen(item.obj.storage_class) || item.obj.storage_class === 4 ? 'info' : item.obj.storage_class ? 'warn' : 'neutral'">{{ t(`storage.${item.obj.storage_class}`) }}</span></span>
               <span class="c-time num muted">{{ item.dir ? "" : date(item.obj?.mtime_ms) }}</span>
               <span class="c-act">
                 <button class="btn ghost sm icon" :title="t('files.download')" @click.stop="dialog = { type: 'download', keys: [item.key] }"><Icon name="download" :size="14" /></button>
@@ -326,8 +327,8 @@ function onOpDone() {
       <button :disabled="selected.size !== 1" @click="menuOp('rename')"><Icon name="edit" :size="14" /> {{ t("files.rename") }}</button>
       <button @click="menuOp('move')"><Icon name="move" :size="14" /> {{ t("files.move") }}</button>
       <button @click="menuOp('copy')"><Icon name="copy" :size="14" /> {{ t("files.copyTo") }}</button>
-      <button @click="menuOp('change_type')"><Icon name="layers" :size="14" /> {{ t("files.changeType") }}</button>
-      <button @click="menuOp('restore')"><Icon name="snow" :size="14" /> {{ t("files.restore") }}</button>
+      <button v-if="storageClasses().length > 1" @click="menuOp('change_type')"><Icon name="layers" :size="14" /> {{ t("files.changeType") }}</button>
+      <button v-if="storageClasses().length > 1" @click="menuOp('restore')"><Icon name="snow" :size="14" /> {{ t("files.restore") }}</button>
       <hr />
       <button class="danger" @click="menuOp('delete')"><Icon name="trash" :size="14" /> {{ t("common.delete") }}</button>
     </div>

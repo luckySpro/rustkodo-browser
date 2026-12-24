@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use kodo_client::{ClientConfig, Credentials, Mode};
+use kodo_client::{ClientConfig, Credentials, Mode, Provider};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+/// 钥匙串里的服务名，沿用改名前的值，否则已保存的密钥读不出来。
 const SERVICE: &str = "group.mj.rustkodo";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,6 +16,9 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub mode: Mode,
+    /// S3 模式的平台；旧账号没有此字段，按“其它 S3 兼容存储”处理
+    #[serde(default)]
+    pub provider: Provider,
     #[serde(default = "default_uc")]
     pub uc_url: String,
     #[serde(default)]
@@ -23,6 +27,9 @@ pub struct Profile {
     pub s3_region: Option<String>,
     #[serde(default)]
     pub s3_path_style: bool,
+    /// 只使用这些空间（子账号没有列出全部空间的权限时填写）
+    #[serde(default)]
+    pub buckets: Vec<String>,
     pub access_key: String,
     #[serde(default)]
     pub created_at: i64,
@@ -49,6 +56,9 @@ impl Profile {
             s3_endpoint: self.s3_endpoint.clone(),
             s3_region: self.s3_region.clone(),
             s3_path_style: self.s3_path_style,
+            provider: self.provider,
+            buckets: self.buckets.clone(),
+            bucket_domains: self.bucket_domains.clone(),
             ..Default::default()
         }
     }

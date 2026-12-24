@@ -1,5 +1,5 @@
 export default {
-  app: { name: "RustKodo", tagline: "大量ファイル転送" },
+  app: { name: "BucketFerry", tagline: "マルチクラウド大量ファイル転送" },
   nav: { files: "ファイル", transfers: "転送", settings: "設定", running: "{n} 件実行中" },
   common: {
     ok: "OK", cancel: "キャンセル", save: "保存", delete: "削除", close: "閉じる", refresh: "更新", search: "検索",
@@ -11,7 +11,10 @@ export default {
   setup: {
     title: "オブジェクトストレージに接続",
     subtitle: "キーはこのコンピューターのキーチェーンにのみ保存され、送信されません。",
-    public: "Qiniu パブリッククラウド", private: "プライベートクラウド", s3: "S3 互換",
+    public: "Qiniu Kodo", private: "Qiniu プライベートクラウド", s3: "その他の S3 互換",
+    provider: "プロバイダー", defaultRegion: "既定のリージョン", otherRegion: "その他のリージョン…", regionId: "リージョン ID", regionHint: "各バケットの実際のリージョンは自動で判別されます。",
+    onlyBuckets: "使用するバケットを限定", onlyBucketsHint: "全バケットの一覧権限がないサブアカウント用です。カンマ区切りで入力します。",
+    customEndpoint: "カスタムエンドポイント", customEndpointHint: "内部ネットワークや転送高速化で使います。{'{'}region{'}'} はリージョンに置き換わります。通常は空欄です。",
     name: "アカウント名", namePh: "例：会社メインアカウント",
     ak: "AccessKey", sk: "SecretKey", skKeep: "空欄のままにすると現在のキーを保持",
     uc: "UC エンドポイント", ucHint: "プライベート環境の UC サービス URL",
@@ -20,7 +23,7 @@ export default {
   },
   files: {
     loadFailed: "このフォルダを読み込めません",
-    bucketNameHint: "3〜63 文字の英小文字・数字・ハイフン、全体で一意", domainEmpty: "空欄の場合は署名付き S3 エンドポイントを使用",
+    bucketNameHint: "3〜63 文字の英小文字・数字・ハイフン、全体で一意", domainEmpty: "空欄の場合はプロバイダーの署名付きエンドポイントを使用",
     buckets: "バケット", searchBucket: "バケットを絞り込み", newBucket: "新規バケット", noBuckets: "アクセスできるバケットがありません",
     chooseBucket: "左のバケットを選んで閲覧を開始", root: "ルート", filterPh: "このフォルダをプレフィックスで絞り込み",
     name: "名前", size: "サイズ", type: "ストレージクラス", modified: "更新日時",
@@ -28,13 +31,13 @@ export default {
     download: "ダウンロード", downloadSel: "{n} 項目をダウンロード", empty: "このフォルダは空です", loadMore: "さらに読み込む",
     loadedMore: "{n} 項目読み込み済み、続きがあります", loaded: "{n} 項目", selected: "{n} 項目選択",
     rename: "名前を変更", move: "移動…", copyTo: "コピー…", link: "リンクを取得", changeType: "ストレージクラス変更",
-    restore: "復元", preview: "プレビュー", domain: "ダウンロードドメイン", domainAuto: "自動（S3 エンドポイント署名）",
+    restore: "復元", preview: "プレビュー", domain: "ダウンロードドメイン", domainAuto: "自動（プロバイダーのエンドポイント署名）",
     domainHint: "プライベートバケットは自動で署名されます。新しいタスクはバケットの既定ドメインを使います。",
     dropHint: "ドロップして {path} にアップロード",
     bucketRemark: "メモ", deleteBucket: "バケットを削除", deleteBucketConfirm: "バケット {name} を削除しますか？空である必要があります。",
     folderName: "フォルダ名", bucketName: "バケット名", bucketRegion: "リージョン",
   },
-  storage: { 0: "標準", 1: "低頻度", 2: "アーカイブ", 3: "ディープアーカイブ", 4: "アーカイブ即時" },
+  storage: { 0: "標準", 1: "低頻度", 2: "アーカイブ", 3: "ディープアーカイブ", 4: "アーカイブ即時", 5: "自動階層化", 6: "単一ゾーン低頻度", 7: "コールドアーカイブ" },
   download: {
     title: "ダウンロード", items: "次の {n} 項目をダウンロードします", dirNote: "フォルダは自動で一覧取得し、取得しながらダウンロードします。",
     dest: "保存先", conflict: "同名ファイルがある場合", skipSame: "同サイズならスキップ", always: "上書き", never: "スキップ",
@@ -89,7 +92,7 @@ export default {
     },
   },
   ops: {
-    typeBucket: "確認のためバケット名 {name} を入力してください", targetHint: "バケット {bucket} のルートからの相対パス。空欄はルート", renameDirHint: "フォルダ内のすべてのファイルが新しいフォルダへ移動します。", restoreHint: "アーカイブの復元には数分から数時間かかります。その間は一時コピーをダウンロードできます。",
+    typeBucket: "確認のためバケット名 {name} を入力してください", targetHint: "バケット {bucket} のルートからの相対パス。空欄はルート", renameDirHint: "フォルダ内のすべてのファイルが新しいフォルダへ移動します。", restoreHint: "アーカイブの復元には数分から数時間かかります。その間は一時コピーをダウンロードできます。", restoreHintCloud: "復元には数分から 48 時間かかります（プロバイダーとストレージクラスによります）。",
     deleteTitle: "{n} 項目を削除しますか？", deleteBody: "フォルダは中身ごと削除されます。元に戻せません。",
     moveTitle: "{n} 項目を移動", copyTitle: "{n} 項目をコピー", targetDir: "移動先フォルダ（例：photos/2024/）",
     renameTitle: "名前を変更", newName: "新しい名前", changeTypeTitle: "{n} 項目のストレージクラスを変更", restoreTitle: "{n} 項目を復元",

@@ -3,12 +3,13 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Modal from "./Modal.vue";
 import { call, type BucketInfo, type RegionInfo } from "../lib/api";
+import { localName, providerOf } from "../lib/providers";
 import { activeProfile, errText, loadProfiles, toast } from "../lib/store";
 
 type Mode = "create" | "folder" | "domain" | "remark" | "delete";
 const props = defineProps<{ mode: Mode; bucket: string; prefix: string; info?: BucketInfo }>();
 const emit = defineEmits<{ close: []; done: [reload: "buckets" | "files"] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const name = ref("");
 const region = ref("");
@@ -18,6 +19,10 @@ const domains = ref<string[]>([]);
 const domain = ref(activeProfile.value?.bucket_domains[props.bucket] ?? "");
 const confirmName = ref("");
 const busy = ref(false);
+const regionLabel = (r: RegionInfo) => {
+  const c = providerOf(activeProfile.value)?.regions.find((x) => x.id === r.id);
+  return c ? localName(c, locale.value) : r.label;
+};
 const pid = computed(() => activeProfile.value!.id);
 
 onMounted(async () => {
@@ -87,7 +92,7 @@ async function submit() {
     <template v-if="mode === 'create'">
       <div class="field"><label>{{ t("files.bucketName") }}</label><input v-model="name" class="input mono" @keydown.enter="valid && submit()" /><span class="hint">{{ t("files.bucketNameHint") }}</span></div>
       <div class="field"><label>{{ t("files.bucketRegion") }}</label>
-        <select v-model="region" class="input"><option v-for="r in regions" :key="r.id" :value="r.id">{{ r.label }} ({{ r.id }})</option></select>
+        <select v-model="region" class="input"><option v-for="r in regions" :key="r.id" :value="r.id">{{ regionLabel(r) }} ({{ r.id }})</option></select>
       </div>
     </template>
     <div v-else-if="mode === 'folder'" class="field">

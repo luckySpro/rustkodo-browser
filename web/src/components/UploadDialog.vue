@@ -5,6 +5,7 @@ import { useRouter } from "vue-router";
 import Modal from "./Modal.vue";
 import Icon from "./Icon.vue";
 import { call, type TransferOptions } from "../lib/api";
+import { storageClasses } from "../lib/providers";
 import { activeProfile, errText, refreshTasks, store, toast } from "../lib/store";
 
 const props = defineProps<{ paths: string[]; bucket: string; prefix: string; region: string }>();
@@ -48,7 +49,7 @@ async function start() {
     </div>
     <div class="row wrap">
       <div class="field grow"><label>{{ t("upload.storageClass") }}</label>
-        <select v-model.number="sc" class="input"><option v-for="i in [0, 1, 4, 2, 3]" :key="i" :value="i">{{ t(`storage.${i}`) }}</option></select>
+        <select v-model.number="sc" class="input"><option v-for="i in storageClasses()" :key="i" :value="i">{{ t(`storage.${i}`) }}</option></select>
       </div>
       <div class="field grow"><label>{{ t("upload.conflict") }}</label>
         <select v-model="o.overwrite" class="input">

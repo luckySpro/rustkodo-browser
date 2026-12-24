@@ -779,3 +779,55 @@ async fn pause_is_responsive_when_requests_hang() {
     assert_eq!(s.counts.running, 0);
     assert_eq!(s.meta.status, kodo_core::TaskStatus::Paused);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preflight_can_be_paused_and_records_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    // 连不上的端点：预检一直重试
+    let provider: kodo_transfer::ClientProvider = Arc::new(|_| {
+        let cfg = ClientConfig {
+            mode: kodo_client::Mode::S3,
+            provider: kodo_client::Provider::Aliyun,
+            s3_endpoint: Some("http://127.0.0.1:1".into()),
+            bucket_domains: [("b".to_string(), "127.0.0.1:1".to_string())].into(),
+            ..Default::default()
+        };
+        Client::new(cfg, Credentials::new("ak", "sk")).map_err(|e| e.to_string())
+    });
+    let mgr = TaskManager::open(dir.path().join("tasks"), provider, false).unwrap();
+    let spec = |dest: &Path, options| NewDownload {
+        profile_id: "p".into(),
+        bucket: "b".into(),
+        region: String::new(),
+        keys: vec!["d/".into()],
+        dest: dest.to_string_lossy().into_owned(),
+        options,
+        name: None,
+    };
+    let mut rx = mgr.subscribe();
+    let id = mgr
+        .create_download(spec(dir.path(), Default::default()), true)
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mgr.summary(&id).unwrap().meta.status, TaskStatus::Running);
+    mgr.pause(&id).unwrap();
+    let r = wait_finished(&mgr, &mut rx, &id).await;
+    assert!(matches!(r, RunResult::Paused), "{r:?}");
+    assert_eq!(mgr.summary(&id).unwrap().meta.status, TaskStatus::Paused);
+
+    // 保存目录建不出来：任务记为出错，不能停在进行中
+    let file = dir.path().join("file");
+    std::fs::write(&file, b"x").unwrap();
+    let options = TransferOptions {
+        domain: Some("http://127.0.0.1:1".into()),
+        ..Default::default()
+    };
+    let id = mgr
+        .create_download(spec(&file.join("sub"), options), true)
+        .unwrap();
+    let r = wait_finished(&mgr, &mut rx, &id).await;
+    assert!(matches!(r, RunResult::Error { .. }), "{r:?}");
+    let meta = mgr.summary(&id).unwrap().meta;
+    assert_eq!(meta.status, TaskStatus::Error);
+    assert!(meta.last_error.unwrap().contains("无法创建保存目录"));
+}
