@@ -122,16 +122,18 @@ async function save() {
       <span class="hint">{{ t("setup.ucHint") }}</span>
     </div>
     <template v-if="cloud">
-      <div v-if="cloud.endpoint && cloud.regions.length > 1" class="row region">
-        <div class="field grow"><label>{{ t("setup.defaultRegion") }}</label>
-          <select class="input" :value="regionPick" @change="pickRegion(($event.target as HTMLSelectElement).value)">
-            <option v-for="r in cloud.regions" :key="r.id" :value="r.id">{{ localName(r, locale) }} · {{ r.id }}</option>
-            <option :value="OTHER">{{ t("setup.otherRegion") }}</option>
-          </select>
+      <div v-if="cloud.endpoint && cloud.regions.length > 1" class="field">
+        <div class="row region">
+          <div class="field grow"><label>{{ t("setup.defaultRegion") }}</label>
+            <select class="input" :value="regionPick" @change="pickRegion(($event.target as HTMLSelectElement).value)">
+              <option v-for="r in cloud.regions" :key="r.id" :value="r.id">{{ localName(r, locale) }} · {{ r.id }}</option>
+              <option :value="OTHER">{{ t("setup.otherRegion") }}</option>
+            </select>
+          </div>
+          <div v-if="regionPick === OTHER" class="field grow"><label>{{ t("setup.regionId") }}</label><input v-model="f.s3_region" class="input mono" spellcheck="false" :placeholder="cloud.regions[0].id" /></div>
         </div>
-        <div v-if="regionPick === OTHER" class="field grow"><label>{{ t("setup.regionId") }}</label><input v-model="f.s3_region" class="input mono" spellcheck="false" :placeholder="cloud.regions[0].id" /></div>
+        <span class="hint">{{ t("setup.regionHint") }}</span>
       </div>
-      <span v-if="cloud.endpoint && cloud.regions.length > 1" class="hint tight">{{ t("setup.regionHint") }}</span>
       <div v-if="!cloud.endpoint" class="field"><label>{{ t("setup.endpoint") }}</label><input v-model="f.s3_endpoint" class="input mono" spellcheck="false" :placeholder="cloud.endpoint_placeholder" /></div>
       <div v-if="kind === 'custom'" class="row">
         <div class="field grow"><label>{{ t("setup.region") }}</label><input v-model="f.s3_region" class="input mono" placeholder="us-east-1" /></div>
@@ -167,7 +169,6 @@ async function save() {
 .tile:hover { border-color: var(--accent); }
 .tile.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .region { align-items: flex-end; }
-.tight { margin-top: -8px; }
 .adv { align-self: flex-start; }
 .check { gap: 6px; font-size: 12px; color: var(--text-2); padding-top: 18px; }
 </style>

@@ -26,7 +26,7 @@
 | ![设置](docs/screenshots/settings-transfer.png) 传输设置 | ![账号](docs/screenshots/setup.png) 添加账号：选择平台 |
 | ![速度诊断](docs/screenshots/diagnose-light.png) 速度诊断：目标盘类型、USB 版本、磁盘与网络分别测速 | ![速度诊断深色](docs/screenshots/diagnose-dark.png) 诊断结论与建议（深色） |
 | ![先存本地再转存](docs/screenshots/download-staging.png) 保存方式：先存本地再转存 | ![打包保存](docs/screenshots/download-archive.png) 保存方式：打包保存 |
-| ![转存进度](docs/screenshots/transfer-staging.png) 传输中心显示待转存和已转存数量 | |
+| ![转存进度](docs/screenshots/transfer-staging.png) 传输中心显示待转存和已转存数量 | ![多云账号](docs/screenshots/accounts.png) 多个平台的账号放在一起，随时切换 |
 | ![窄屏](docs/screenshots/mobile-transfer.png) 窄窗口 | ![真实应用](docs/screenshots/real-app-linux.png) Linux 真实应用下载 3,000 个文件 |
 
 ## 支持的平台
