@@ -10,7 +10,7 @@ import LinkDialog from "../components/LinkDialog.vue";
 import BucketDialog from "../components/BucketDialog.vue";
 import { call, isTauri, pickFiles, type BucketInfo, type ListPage, type OpKind, type RemoteObject } from "../lib/api";
 import { activeProfile, errText, store, toast } from "../lib/store";
-import { isFrozen } from "../lib/providers";
+import { isFrozen, storageClasses } from "../lib/providers";
 import { baseName, bytes, date } from "../lib/format";
 
 const { t } = useI18n();
@@ -327,8 +327,8 @@ function onOpDone() {
       <button :disabled="selected.size !== 1" @click="menuOp('rename')"><Icon name="edit" :size="14" /> {{ t("files.rename") }}</button>
       <button @click="menuOp('move')"><Icon name="move" :size="14" /> {{ t("files.move") }}</button>
       <button @click="menuOp('copy')"><Icon name="copy" :size="14" /> {{ t("files.copyTo") }}</button>
-      <button @click="menuOp('change_type')"><Icon name="layers" :size="14" /> {{ t("files.changeType") }}</button>
-      <button @click="menuOp('restore')"><Icon name="snow" :size="14" /> {{ t("files.restore") }}</button>
+      <button v-if="storageClasses().length > 1" @click="menuOp('change_type')"><Icon name="layers" :size="14" /> {{ t("files.changeType") }}</button>
+      <button v-if="storageClasses().length > 1" @click="menuOp('restore')"><Icon name="snow" :size="14" /> {{ t("files.restore") }}</button>
       <hr />
       <button class="danger" @click="menuOp('delete')"><Icon name="trash" :size="14" /> {{ t("common.delete") }}</button>
     </div>

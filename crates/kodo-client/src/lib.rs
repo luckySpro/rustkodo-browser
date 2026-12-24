@@ -155,8 +155,9 @@ pub struct Client {
 
 impl Client {
     pub fn new(cfg: ClientConfig, creds: Credentials) -> Result<Self> {
-        let build = || {
+        let build = |redirect| {
             reqwest::Client::builder()
+                .redirect(redirect)
                 .user_agent(concat!("BucketFerry/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(15))
                 .read_timeout(Duration::from_secs(cfg.timeout_secs.max(5)))
@@ -167,9 +168,13 @@ impl Client {
                 .build()
                 .map_err(|e| ClientError::Invalid(e.to_string()))
         };
-        let http = build()?;
+        // S3 系接口的签名绑定了域名，跟随跳转必然失败，还会丢掉响应头里的空间区域
+        let http = build(match cfg.mode {
+            Mode::S3 => reqwest::redirect::Policy::none(),
+            Mode::Kodo => Default::default(),
+        })?;
         let transfer = (0..cfg.transfer_connections.clamp(1, 256))
-            .map(|_| build())
+            .map(|_| build(Default::default()))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             inner: Arc::new(Inner {

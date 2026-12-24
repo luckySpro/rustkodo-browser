@@ -78,6 +78,69 @@ async fn aliyun_falls_back_to_custom_domain() {
     assert!(url.starts_with(&format!("{domain}/a.txt?")), "{url}");
 }
 
+/// HEAD 的错误没有响应体，阿里云把同样的 XML 用 Base64 放在 x-oss-err 头里。
+fn forbidden_head(m: &Method, p: &str, q: &str) -> Response {
+    if m != Method::HEAD {
+        return forbidden(m, p, q);
+    }
+    let xml = "<Error><Code>PublicEndpointForbidden</Code><Message>use cname</Message></Error>";
+    let err = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, xml);
+    (StatusCode::FORBIDDEN, [("x-oss-err", err)]).into_response()
+}
+
+#[tokio::test]
+async fn aliyun_fallback_covers_head_download_and_domains() {
+    let (ep, public) = serve(|m, p, q| match q {
+        "cname=" | "cname" => "<ListCnameResult><Cname><Domain>a.example.com</Domain>\
+            <Status>Enabled</Status></Cname></ListCnameResult>"
+            .into_response(),
+        _ => forbidden_head(m, p, q),
+    })
+    .await;
+    let (domain, custom) = serve(|m, _, q| match *m {
+        Method::HEAD => ([("content-length", "1")], "").into_response(),
+        _ if q.starts_with("cname") => StatusCode::BAD_REQUEST.into_response(),
+        _ => LISTING.into_response(),
+    })
+    .await;
+    let new = || {
+        client(Provider::Aliyun, &ep, |cfg| {
+            cfg.bucket_domains.insert("b".into(), domain.clone());
+        })
+    };
+
+    // 第一个请求就是 HEAD，也能改走自定义域名
+    let c = new();
+    c.stat("b", "a.txt").await.unwrap();
+    assert_eq!(*custom.lock().unwrap(), ["HEAD /a.txt"]);
+    // 查询绑定的域名是空间管理接口，仍走默认域名
+    assert_eq!(c.bucket_domains("b").await.unwrap(), ["a.example.com"]);
+    assert_eq!(public.lock().unwrap().last().unwrap(), "GET /b/");
+
+    // 重启后继续下载：没有列举过，第一个下载链接也要用自定义域名
+    let url = new().download_url("b", "a.txt", None, 60).await.unwrap();
+    assert!(url.starts_with(&format!("{domain}/a.txt?")), "{url}");
+}
+
+#[tokio::test]
+async fn region_lookup_does_not_follow_redirects() {
+    let (ep, log) = serve(|_, p, _| {
+        if p == "/elsewhere" {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let h = [
+            ("x-amz-bucket-region", "eu-west-1"),
+            ("location", "/elsewhere"),
+        ];
+        (StatusCode::MOVED_PERMANENTLY, h).into_response()
+    })
+    .await;
+    let c = client(Provider::Aws, &format!("{ep}/?{{region}}"), |_| {});
+    let url = c.download_url("b", "k", None, 60).await.unwrap();
+    assert!(url.contains("%2Feu-west-1%2Fs3%2F"), "{url}");
+    assert_eq!(log.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn detects_bucket_region() {
     let (ep, _) = serve(|m, _, _| {

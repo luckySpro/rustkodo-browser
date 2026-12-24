@@ -154,6 +154,13 @@ async fn lookup_region(c: &Client, bucket: &str, default: &str) -> Result<Option
 }
 
 pub async fn presign_get(c: &Client, bucket: &str, key: &str, expires: u64) -> Result<String> {
+    // 重启后续传时，下载链接可能是这个空间的第一个请求：先列举一次，确认默认域名能否使用
+    if c.provider() == Provider::Aliyun
+        && cname_domain(c, bucket).is_some()
+        && !c.inner.regions.lock().contains_key(bucket)
+    {
+        let _ = list(c, bucket, "", false, None, 1).await;
+    }
     if c.inner.cname_only.lock().contains(bucket) {
         if let Some(d) = cname_domain(c, bucket) {
             return domain_url(c, &d, bucket, key, expires).await;
@@ -270,6 +277,8 @@ struct Req<'a> {
     sign_body: bool,
     /// 传输文件数据：用独立的传输连接池
     data: bool,
+    /// 空间管理接口：自定义域名不提供，始终走默认域名
+    manage: bool,
 }
 
 /// 发送到空间所在区域，非 2xx 转成错误。
@@ -277,7 +286,9 @@ async fn send(c: &Client, r: Req<'_>) -> Result<reqwest::Response> {
     let region = bucket_region(c, r.bucket).await?;
     match check(send_to(c, &region, &r).await?).await {
         // 2025-03-20 之后开通的阿里云账号，中国内地空间不能用默认公网域名读写数据
-        Err(ClientError::Http { message, .. }) if message.contains("PublicEndpointForbidden") => {
+        Err(ClientError::Http { message, .. } | ClientError::Auth(message))
+            if !r.manage && message.contains("PublicEndpointForbidden") =>
+        {
             if cname_domain(c, r.bucket).is_none() {
                 return Err(ClientError::Invalid(format!(
                     "阿里云不允许这个账号用默认公网域名访问空间 {b}：请先在 OSS 控制台给空间绑定自定义域名，\
@@ -297,7 +308,14 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
     if (200..300).contains(&status) {
         Ok(resp)
     } else {
-        let text = resp.text().await.unwrap_or_default();
+        // HEAD 没有响应体，阿里云把错误 XML 用 Base64 放在这个头里
+        let head_error = header(&resp, "x-oss-err")
+            .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+            .map(|v| String::from_utf8_lossy(&v).into_owned());
+        let mut text = resp.text().await.unwrap_or_default();
+        if text.is_empty() {
+            text = head_error.unwrap_or_default();
+        }
         Err(ClientError::from_status(status, &text))
     }
 }
@@ -305,7 +323,7 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
 async fn send_to(c: &Client, region: &str, r: &Req<'_>) -> Result<reqwest::Response> {
     let dialect = c.provider().dialect();
     let creds = c.credentials();
-    let cname = (!r.bucket.is_empty() && c.inner.cname_only.lock().contains(r.bucket))
+    let cname = (!r.manage && c.inner.cname_only.lock().contains(r.bucket))
         .then(|| cname_domain(c, r.bucket))
         .flatten();
     let t = match cname {
@@ -426,6 +444,7 @@ fn req<'a>(method: Method, bucket: &'a str, key: &'a str) -> Req<'a> {
         body: Bytes::new(),
         sign_body: true,
         data: false,
+        manage: false,
     }
 }
 
@@ -639,7 +658,9 @@ fn appid(bucket: &str) -> Option<&str> {
 }
 
 pub async fn delete_bucket(c: &Client, name: &str) -> Result<()> {
-    send(c, req(Method::DELETE, name, "")).await?;
+    let mut r = req(Method::DELETE, name, "");
+    r.manage = true;
+    send(c, r).await?;
     c.inner.regions.lock().remove(name);
     Ok(())
 }
@@ -666,6 +687,7 @@ pub async fn domains(c: &Client, bucket: &str) -> Result<Vec<String>> {
         status: String,
     }
     let mut r = req(Method::GET, bucket, "");
+    r.manage = true;
     r.query.push((sub.into(), String::new()));
     let text = match send(c, r).await {
         Ok(r) => r.text().await?,

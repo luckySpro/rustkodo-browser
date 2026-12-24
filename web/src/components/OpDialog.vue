@@ -16,7 +16,8 @@ const first = props.keys[0] ?? "";
 const isDir = first.endsWith("/");
 const target = ref(props.prefix);
 const newName = ref(baseName(first));
-const storageClass = ref(1);
+const classes = storageClasses();
+const storageClass = ref(classes.includes(1) ? 1 : classes[0]);
 const days = ref(1);
 const maxDays = isQiniu(activeProfile.value) ? 7 : 365;
 const confirmText = ref("");
@@ -117,7 +118,7 @@ onUnmounted(() => unlisten?.());
       <div v-else-if="op === 'change_type'" class="field">
         <label>{{ t("files.type") }}</label>
         <div class="seg wrap">
-          <button v-for="c in storageClasses()" :key="c" :class="{ on: storageClass === c }" @click="storageClass = c">{{ t(`storage.${c}`) }}</button>
+          <button v-for="c in classes" :key="c" :class="{ on: storageClass === c }" @click="storageClass = c">{{ t(`storage.${c}`) }}</button>
         </div>
       </div>
       <div v-else class="field">
