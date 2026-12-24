@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "RustKodo Browser 桌面端"
+description = "BucketFerry 云渡 桌面端"
 
 [lib]
 name = "rustkodo_app_lib"

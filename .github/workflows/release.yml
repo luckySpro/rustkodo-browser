@@ -43,7 +43,7 @@ jobs:
           done
           id=$(gh api repos/${{ github.repository }}/releases -X POST \
             -f tag_name="v${{ inputs.version }}" -f target_commitish="${{ github.sha }}" \
-            -f name="RustKodo Browser v${{ inputs.version }}" -F draft=true \
+            -f name="BucketFerry 云渡 v${{ inputs.version }}" -F draft=true \
             -f body="${{ inputs.notes }}" --jq .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
@@ -165,8 +165,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          name="rustkodo-${{ inputs.version }}-${{ matrix.target }}${{ matrix.ext }}"
-          cp "target/${{ matrix.target }}/release/rustkodo${{ matrix.ext }}" "$name"
+          name="bucketferry-${{ inputs.version }}-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/bucketferry${{ matrix.ext }}" "$name"
           # 按 release id 上传：同名标签可能同时存在之前失败留下的草稿，按标签名上传会传错地方
           curl -sSf -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
             --data-binary @"$name" \

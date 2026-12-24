@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RustKodo Browser",
+  "productName": "BucketFerry",
   "version": "0.1.0",
   "identifier": "group.mj.rustkodo",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "RustKodo Browser",
+        "title": "BucketFerry 云渡",
         "width": 1280,
         "height": 820,
         "minWidth": 960,
@@ -30,8 +30,8 @@
     "publisher": "M&J Group",
     "copyright": "© 2026 M&J Group",
     "category": "Utility",
-    "shortDescription": "七牛 Kodo 海量文件传输客户端",
-    "longDescription": "用 Rust 重写的七牛 Kodo 对象存储客户端：海量碎文件并行下载、清单续传、增量同步。",
+    "shortDescription": "多云对象存储海量文件传输客户端",
+    "longDescription": "多云对象存储客户端：支持七牛、阿里云、腾讯云、亚马逊等平台，海量碎文件并行传输、清单续传、增量同步。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,10 +41,15 @@
     ],
     "windows": {
       "webviewInstallMode": { "type": "offlineInstaller" },
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser", "installerHooks": "windows/hooks.nsh" }
     },
     "linux": {
-      "deb": { "depends": [] }
+      "deb": {
+        "depends": [],
+        "conflicts": ["rust-kodo-browser"],
+        "replaces": ["rust-kodo-browser"]
+      },
+      "rpm": { "obsoletes": ["rust-kodo-browser"] }
     }
   },
   "plugins": {

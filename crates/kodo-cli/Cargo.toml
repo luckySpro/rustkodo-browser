@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "rustkodo 命令行：与桌面端共用传输引擎与清单库"
+description = "bucketferry 命令行：与桌面端共用传输引擎与清单库"
 
 [[bin]]
-name = "rustkodo"
+name = "bucketferry"
 path = "src/main.rs"
 
 [dependencies]

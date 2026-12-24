@@ -64,3 +64,43 @@ jobs:
       - name: tauri build (unsigned smoke)
         working-directory: src-tauri
         run: npx --prefix ../web tauri build ${{ matrix.args }}
+      # 改名后的升级：先装改名前的最后一版，再按应用内升级的参数装新版，
+      # 确认旧版被清掉、快捷方式还在、数据目录没有动
+      - name: Upgrade from RustKodo Browser (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release download v0.1.7 -R $env:GITHUB_REPOSITORY -p "*_x64-setup.exe" -D old
+          Start-Process (Get-Item old\*.exe).FullName -ArgumentList "/S" -Wait
+          $oldExe = "$env:LOCALAPPDATA\RustKodo Browser\rustkodo-app.exe"
+          if (!(Test-Path $oldExe)) { throw "旧版没有装上" }
+          New-Item -ItemType Directory -Force "$env:APPDATA\RustKodo" | Out-Null
+          Set-Content "$env:APPDATA\RustKodo\profiles.json" "keep"
+          Start-Process (Get-Item target\release\bundle\nsis\*.exe).FullName -ArgumentList "/P","/UPDATE" -Wait
+          $un = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+          $checks = [ordered]@{
+            "新版主程序"       = Test-Path "$env:LOCALAPPDATA\BucketFerry\rustkodo-app.exe"
+            "新版卸载信息"     = Test-Path "$un\BucketFerry"
+            "开始菜单快捷方式" = Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\BucketFerry.lnk"
+            "旧版程序已删除"   = !(Test-Path "$env:LOCALAPPDATA\RustKodo Browser")
+            "旧版卸载信息已删" = !(Test-Path "$un\RustKodo Browser")
+            "旧快捷方式已删"   = !(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RustKodo Browser.lnk")
+            "用户数据保留"     = (Get-Content "$env:APPDATA\RustKodo\profiles.json") -eq "keep"
+          }
+          $checks.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }
+          if ($checks.Values -contains $false) { exit 1 }
+      - name: Upgrade from RustKodo Browser (deb)
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.7 -R "$GITHUB_REPOSITORY" -p "*_amd64.deb" -D old
+          sudo apt-get install -y ./old/*.deb
+          dpkg -s rust-kodo-browser | grep -q '^Status: install ok installed'
+          sudo dpkg -i target/release/bundle/deb/*.deb
+          dpkg -s bucket-ferry | grep -q '^Status: install ok installed'
+          ! dpkg -s rust-kodo-browser 2>/dev/null | grep -q '^Status: install ok installed'
+          test -x /usr/bin/rustkodo-app

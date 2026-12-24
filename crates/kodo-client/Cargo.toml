@@ -26,6 +26,8 @@ tracing.workspace = true
 quick-xml.workspace = true
 parking_lot.workspace = true
 crc32fast.workspace = true
+mime_guess.workspace = true
+md-5.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

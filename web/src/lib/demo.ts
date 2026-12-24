@@ -15,6 +15,10 @@ let profiles: Profile[] = [
     id: "demo", name: "演示账号", mode: "kodo", uc_url: "https://uc.qiniuapi.com", s3_path_style: false,
     access_key: "DEMO-AK-xxxxxxxxxxxx", created_at: now, remark: "", bucket_domains: { "media-assets": "https://cdn.example.com" },
   },
+  ...([["aliyun", "阿里云生产", "cn-hangzhou"], ["tencent", "腾讯云备份", "ap-guangzhou"], ["aws", "AWS 海外站", "us-west-2"]] as const).map(([provider, name, region]) => ({
+    id: provider, name, mode: "s3" as const, provider, uc_url: "", s3_region: region, s3_path_style: false,
+    access_key: "DEMO-AK-xxxxxxxxxxxx", created_at: now, remark: "", bucket_domains: {},
+  })),
 ];
 let active: string | null = new URLSearchParams(location.search).has("setup") ? null : "demo";
 if (active === null) profiles = [];
@@ -182,7 +186,7 @@ export async function demoInvoke(cmd: string, a: Record<string, any>): Promise<u
         },
         disk_bench: { small_files: 312, small_file_kb: 48, small_files_per_sec: 38.6, seq_mb: 256, seq_mb_per_sec: 34.1 },
         net: [
-          { label: "七牛源站（S3 端点）", host: "photos.s3.cn-east-1.qiniucs.com", files: 600, errors: 0, bytes: 29_491_200, secs: 1.9, files_per_sec: 315.8, mb_per_sec: 14.8, avg_ms: 162.3 },
+          { label: "对象存储源站", host: "photos.s3.cn-east-1.qiniucs.com", files: 600, errors: 0, bytes: 29_491_200, secs: 1.9, files_per_sec: 315.8, mb_per_sec: 14.8, avg_ms: 162.3 },
           { label: "绑定域名 cdn.example.com", host: "cdn.example.com", files: 600, errors: 0, bytes: 29_491_200, secs: 1.4, files_per_sec: 428.6, mb_per_sec: 20.1, avg_ms: 118.9 },
         ],
         bottleneck: "disk",
@@ -190,7 +194,7 @@ export async function demoInvoke(cmd: string, a: Record<string, any>): Promise<u
         tips: [
           "目标盘接在 USB 2.0（480 Mb/s） 上，理论上限约 35 MB/s。换到 USB 3 接口（蓝色或标 SS 的口）并使用 USB 3 数据线。",
           "目标盘是 ExFAT，这类文件系统在同一个文件夹里放几万个文件时，每新建一个文件都要扫描目录，越下越慢。可以先下到内置硬盘再整体拷过去，或把移动硬盘格式化成 APFS（仅 Mac 使用时）。",
-          "绑定域名 cdn.example.com 比七牛源站快 36%：可在任务选项的“下载域名”里填它（走 CDN 可能产生 CDN 流量费用）。",
+          "绑定域名 cdn.example.com 比源站快 36%：可在任务选项的“下载域名”里填它（走 CDN 可能产生 CDN 流量费用）。",
         ],
         sample_files: 600, sample_avg_kb: 48,
       };

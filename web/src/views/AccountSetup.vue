@@ -21,8 +21,8 @@ const { t } = useI18n();
 </template>
 
 <style scoped>
-.setup { height: 100%; display: grid; place-items: center; padding: 24px; background: radial-gradient(1200px 600px at 20% 0%, var(--accent-soft), transparent), var(--bg); }
-.panel { width: 480px; max-width: 100%; padding: 28px; box-shadow: var(--shadow); }
+.setup { height: 100%; display: grid; place-items: safe center; overflow: auto; padding: 24px; background: radial-gradient(1200px 600px at 20% 0%, var(--accent-soft), transparent), var(--bg); }
+.panel { width: 560px; max-width: 100%; padding: 28px; box-shadow: var(--shadow); }
 .head { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
 .head p { margin: 4px 0 0; font-size: 12px; }
 </style>

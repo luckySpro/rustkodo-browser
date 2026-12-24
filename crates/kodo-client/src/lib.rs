@@ -1,15 +1,18 @@
-//! 七牛 Kodo / S3 兼容存储的精简异步客户端。
+//! 多云对象存储的精简异步客户端：七牛 Kodo 原生接口，以及阿里云 OSS、腾讯云 COS、亚马逊 S3 等。
 //!
 //! 全局共享一个 `reqwest::Client`（连接池复用），这是碎文件高吞吐的前提。
 
 pub mod auth;
+mod cos_sign;
 pub mod error;
 mod kodo;
 pub mod marker;
+mod oss_sign;
+pub mod provider;
 mod s3;
 pub mod sigv4;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +24,7 @@ use serde::{Deserialize, Serialize};
 pub use auth::Credentials;
 pub use error::{ClientError, ErrorCode, Result};
 use kodo_core::{ListPage, RemoteObject};
+pub use provider::Provider;
 
 pub const DEFAULT_UC_URL: &str = "https://uc.qiniuapi.com";
 
@@ -39,12 +43,19 @@ pub struct ClientConfig {
     pub mode: Mode,
     /// Kodo 模式：UC 地址（私有云改成自己的 UC）。
     pub uc_url: String,
-    /// S3 模式：端点，如 `https://s3.cn-east-1.qiniucs.com`。
+    /// S3 模式：平台，决定端点、签名方式和存储类型。
+    pub provider: Provider,
+    /// S3 模式：端点，如 `https://s3.cn-east-1.qiniucs.com`。平台自带端点时可不填；
+    /// 填写时可用 `{region}` 占位，例如内网端点 `https://oss-{region}-internal.aliyuncs.com`。
     pub s3_endpoint: Option<String>,
-    /// S3 模式：区域。
+    /// S3 模式：默认区域。各空间的实际区域会自动识别。
     pub s3_region: Option<String>,
     /// S3 模式：路径风格（MinIO 等需要）。
     pub s3_path_style: bool,
+    /// S3 模式：只使用这些空间（子账号没有“列出全部空间”权限时填写）。
+    pub buckets: Vec<String>,
+    /// 空间 → 绑定的自定义域名。阿里云禁止默认公网域名访问时，改用它访问数据。
+    pub bucket_domains: HashMap<String, String>,
     /// 单请求超时（秒），对流式下载为“无数据”超时。
     pub timeout_secs: u64,
     /// 每个主机的空闲连接上限。
@@ -62,9 +73,12 @@ impl Default for ClientConfig {
         Self {
             mode: Mode::Kodo,
             uc_url: DEFAULT_UC_URL.to_string(),
+            provider: Provider::Custom,
             s3_endpoint: None,
             s3_region: None,
             s3_path_style: false,
+            buckets: Vec::new(),
+            bucket_domains: HashMap::new(),
             timeout_secs: 60,
             pool_max_idle_per_host: 256,
             transfer_connections: DEFAULT_TRANSFER_CONNECTIONS,
@@ -128,6 +142,10 @@ struct Inner {
     transfer: Vec<reqwest::Client>,
     next_transfer: AtomicUsize,
     hosts: Mutex<HashMap<String, BucketHosts>>,
+    /// S3 模式：空间 → 区域
+    regions: Mutex<HashMap<String, String>>,
+    /// 只能用自定义域名访问的空间
+    cname_only: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone)]
@@ -139,7 +157,7 @@ impl Client {
     pub fn new(cfg: ClientConfig, creds: Credentials) -> Result<Self> {
         let build = || {
             reqwest::Client::builder()
-                .user_agent(concat!("RustKodo/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("BucketFerry/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(15))
                 .read_timeout(Duration::from_secs(cfg.timeout_secs.max(5)))
                 .pool_max_idle_per_host(cfg.pool_max_idle_per_host)
@@ -161,6 +179,8 @@ impl Client {
                 transfer,
                 next_transfer: AtomicUsize::new(0),
                 hosts: Mutex::new(HashMap::new()),
+                regions: Mutex::new(HashMap::new()),
+                cname_only: Mutex::new(HashSet::new()),
             }),
         })
     }
@@ -188,6 +208,10 @@ impl Client {
         self.inner.cfg.mode
     }
 
+    pub fn provider(&self) -> Provider {
+        self.inner.cfg.provider
+    }
+
     /// 验证凭据：能列出桶即有效。
     pub async fn verify(&self) -> Result<()> {
         self.list_buckets().await.map(|_| ())
@@ -196,11 +220,39 @@ impl Client {
     pub async fn list_regions(&self) -> Result<Vec<RegionInfo>> {
         match self.mode() {
             Mode::Kodo => kodo::list_regions(self).await,
-            Mode::S3 => Ok(vec![RegionInfo {
-                id: self.s3_region(),
-                s3_id: self.s3_region(),
-                label: self.s3_region(),
-            }]),
+            Mode::S3 => {
+                let current = self.s3_region();
+                // AWS 中国区是独立账号体系，只列出同一体系内的区域
+                let cn = current.starts_with("cn-");
+                let mut out: Vec<RegionInfo> = self
+                    .provider()
+                    .entry()
+                    .regions
+                    .iter()
+                    .filter(|r| self.provider() != Provider::Aws || r.id.starts_with("cn-") == cn)
+                    .map(|r| RegionInfo {
+                        id: r.id.clone(),
+                        s3_id: r.id.clone(),
+                        label: r.zh.clone(),
+                    })
+                    .collect();
+                // 默认区域排在最前
+                match out.iter().position(|r| r.id == current) {
+                    Some(i) => {
+                        let r = out.remove(i);
+                        out.insert(0, r);
+                    }
+                    None => out.insert(
+                        0,
+                        RegionInfo {
+                            id: current.clone(),
+                            s3_id: current.clone(),
+                            label: current,
+                        },
+                    ),
+                }
+                Ok(out)
+            }
         }
     }
 
@@ -214,7 +266,7 @@ impl Client {
     pub async fn create_bucket(&self, name: &str, region: &str) -> Result<()> {
         match self.mode() {
             Mode::Kodo => kodo::create_bucket(self, name, region).await,
-            Mode::S3 => s3::create_bucket(self, name).await,
+            Mode::S3 => s3::create_bucket(self, name, region).await,
         }
     }
 
@@ -232,11 +284,11 @@ impl Client {
         }
     }
 
-    /// 桶绑定的下载域名（CDN/源站），S3 模式为空。
+    /// 桶绑定的下载域名（CDN/源站）；没有这类接口的平台为空。
     pub async fn bucket_domains(&self, bucket: &str) -> Result<Vec<String>> {
         match self.mode() {
             Mode::Kodo => kodo::domains(self, bucket).await,
-            Mode::S3 => Ok(vec![]),
+            Mode::S3 => s3::domains(self, bucket).await,
         }
     }
 
@@ -262,6 +314,23 @@ impl Client {
         }
     }
 
+    /// 能否从任意 key 之后开始列举（用来把超大目录拆成多段并行）。
+    pub fn can_split_listing(&self) -> bool {
+        self.mode() == Mode::Kodo || self.provider().splittable()
+    }
+
+    /// 构造“从小于 `key` 的最后位置开始”的列举游标：`key` 本身及之后的对象都会被列到。
+    ///
+    /// `before` 是 `key` 去掉最后一个字符后、换成前一个字符的字符串。
+    pub fn marker_before(&self, before: &str) -> String {
+        match self.mode() {
+            Mode::Kodo => marker::marker_after(&format!("{before}\u{10FFFF}")),
+            // 非字符码位可能被网关拒绝，用普通字符 U+FFFD；更靠后的表情符号类文件名
+            // 会在相邻两段里各列一次，清单按 key 去重，没有影响
+            Mode::S3 => s3::marker_after(self, &format!("{before}\u{FFFD}")),
+        }
+    }
+
     /// 生成下载地址。`domain` 形如 `https://cdn.example.com`；为空时走 S3 端点预签名。
     pub async fn download_url(
         &self,
@@ -276,15 +345,27 @@ impl Client {
             } else {
                 format!("http://{}", d.trim_end_matches('/'))
             };
+            if self.mode() == Mode::S3 {
+                return s3::domain_url(self, &d, bucket, key, expires_secs).await;
+            }
             let base = format!("{d}/{}", sigv4::encode_path(key));
             let deadline = auth::now_unix() + expires_secs as i64;
             return Ok(self.inner.creds.sign_private_url(&base, deadline));
         }
-        let (endpoint, region) = self.s3_endpoint_for(bucket).await?;
-        Ok(s3::presign_get(
-            self,
-            &endpoint,
-            &region,
+        if self.mode() == Mode::S3 {
+            return s3::presign_get(self, bucket, key, expires_secs).await;
+        }
+        let h = self.bucket_hosts(bucket).await?;
+        if h.s3.is_empty() {
+            return Err(ClientError::Invalid(
+                "该区域没有 S3 端点，请为桶选择下载域名".into(),
+            ));
+        }
+        Ok(s3::presign_v4(
+            &self.inner.creds,
+            &h.s3,
+            &h.s3_region,
+            false,
             bucket,
             key,
             expires_secs,
@@ -320,7 +401,7 @@ impl Client {
     ) -> Result<String> {
         match self.mode() {
             Mode::Kodo => kodo::form_upload(self, bucket, key, data, storage_class).await,
-            Mode::S3 => s3::put_object(self, bucket, key, data).await,
+            Mode::S3 => s3::put_object(self, bucket, key, data, storage_class).await,
         }
     }
 
@@ -332,7 +413,7 @@ impl Client {
     ) -> Result<String> {
         match self.mode() {
             Mode::Kodo => kodo::mp_init(self, bucket, key, storage_class).await,
-            Mode::S3 => s3::mp_init(self, bucket, key).await,
+            Mode::S3 => s3::mp_init(self, bucket, key, storage_class).await,
         }
     }
 
@@ -385,29 +466,8 @@ impl Client {
             .cfg
             .s3_region
             .clone()
-            .unwrap_or_else(|| "us-east-1".into())
-    }
-
-    async fn s3_endpoint_for(&self, bucket: &str) -> Result<(String, String)> {
-        match self.mode() {
-            Mode::S3 => Ok((
-                self.inner
-                    .cfg
-                    .s3_endpoint
-                    .clone()
-                    .ok_or_else(|| ClientError::Invalid("未配置 S3 端点".into()))?,
-                self.s3_region(),
-            )),
-            Mode::Kodo => {
-                let h = self.bucket_hosts(bucket).await?;
-                if h.s3.is_empty() {
-                    return Err(ClientError::Invalid(
-                        "该区域没有 S3 端点，请为桶选择下载域名".into(),
-                    ));
-                }
-                Ok((h.s3, h.s3_region))
-            }
-        }
+            .filter(|r| !r.trim().is_empty())
+            .unwrap_or_else(|| self.provider().default_region().to_string())
     }
 
     pub async fn bucket_hosts(&self, bucket: &str) -> Result<BucketHosts> {

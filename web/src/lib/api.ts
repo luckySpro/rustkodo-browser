@@ -14,6 +14,10 @@ export interface Profile {
   s3_endpoint?: string | null;
   s3_region?: string | null;
   s3_path_style: boolean;
+  /** S3 模式的平台；旧账号没有此字段，按“其它 S3 兼容”处理 */
+  provider?: string;
+  /** 只使用这些空间（子账号没有列出全部空间的权限时填写） */
+  buckets?: string[];
   access_key: string;
   created_at: number;
   remark: string;

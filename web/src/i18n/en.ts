@@ -1,5 +1,5 @@
 export default {
-  app: { name: "RustKodo", tagline: "Bulk file transfer" },
+  app: { name: "BucketFerry", tagline: "Bulk transfer for every cloud" },
   nav: { files: "Files", transfers: "Transfers", settings: "Settings", running: "{n} running" },
   common: {
     ok: "OK", cancel: "Cancel", save: "Save", delete: "Delete", close: "Close", refresh: "Refresh", search: "Search",
@@ -11,7 +11,10 @@ export default {
   setup: {
     title: "Connect your object storage",
     subtitle: "Keys stay in this computer's system keychain and are never uploaded.",
-    public: "Qiniu public cloud", private: "Private cloud", s3: "S3 compatible",
+    public: "Qiniu Kodo", private: "Qiniu private cloud", s3: "Other S3-compatible",
+    provider: "Provider", defaultRegion: "Default region", otherRegion: "Other region…", regionId: "Region ID", regionHint: "Each bucket’s actual region is detected automatically.",
+    onlyBuckets: "Only use these buckets", onlyBucketsHint: "For sub-accounts that can’t list all buckets. Separate names with commas.",
+    customEndpoint: "Custom endpoint", customEndpointHint: "For internal or accelerated access. {'{'}region{'}'} stands for the region. Usually left empty.",
     name: "Account name", namePh: "e.g. Company main account",
     ak: "AccessKey", sk: "SecretKey", skKeep: "Leave empty to keep the current key",
     uc: "UC endpoint", ucHint: "UC service URL of your private deployment",
@@ -20,7 +23,7 @@ export default {
   },
   files: {
     loadFailed: "Couldn’t load this folder",
-    bucketNameHint: "3–63 lowercase letters, digits or hyphens; globally unique", domainEmpty: "Leave empty to use the signed S3 endpoint",
+    bucketNameHint: "3–63 lowercase letters, digits or hyphens; globally unique", domainEmpty: "Leave empty to use the provider’s signed endpoint",
     buckets: "Buckets", searchBucket: "Filter buckets", newBucket: "New bucket", noBuckets: "No accessible buckets",
     chooseBucket: "Choose a bucket on the left to start browsing", root: "Root", filterPh: "Filter this folder by prefix",
     name: "Name", size: "Size", type: "Storage class", modified: "Modified",
@@ -28,13 +31,13 @@ export default {
     download: "Download", downloadSel: "Download {n}", empty: "This folder is empty", loadMore: "Load more",
     loadedMore: "{n} loaded, more available", loaded: "Total: {n}", selected: "{n} selected",
     rename: "Rename", move: "Move to…", copyTo: "Copy to…", link: "Get link", changeType: "Change storage class",
-    restore: "Restore", preview: "Preview", domain: "Download domain", domainAuto: "Automatic (signed S3 endpoint)",
+    restore: "Restore", preview: "Preview", domain: "Download domain", domainAuto: "Automatic (signed provider endpoint)",
     domainHint: "Private buckets are signed automatically. New tasks use the bucket's default domain.",
     dropHint: "Drop to upload to {path}",
     bucketRemark: "Remark", deleteBucket: "Delete bucket", deleteBucketConfirm: "Delete bucket {name}? It must be empty.",
     folderName: "Folder name", bucketName: "Bucket name", bucketRegion: "Region",
   },
-  storage: { 0: "Standard", 1: "Infrequent", 2: "Archive", 3: "Deep archive", 4: "Archive IR" },
+  storage: { 0: "Standard", 1: "Infrequent", 2: "Archive", 3: "Deep archive", 4: "Archive IR", 5: "Intelligent", 6: "One zone IA", 7: "Cold archive" },
   download: {
     title: "Download", items: "To download: {n}", dirNote: "Folders are listed automatically and downloaded while listing.",
     dest: "Save to", conflict: "When a local file exists", skipSame: "Skip if same size", always: "Overwrite", never: "Skip",
@@ -89,7 +92,7 @@ export default {
     },
   },
   ops: {
-    typeBucket: "Type the bucket name {name} to confirm", targetHint: "Relative to the root of {bucket}; leave empty for the root", renameDirHint: "Every file in the folder moves to the new folder.", restoreHint: "Restoring archived files takes minutes to hours; a temporary copy can be downloaded meanwhile.",
+    typeBucket: "Type the bucket name {name} to confirm", targetHint: "Relative to the root of {bucket}; leave empty for the root", renameDirHint: "Every file in the folder moves to the new folder.", restoreHint: "Restoring archived files takes minutes to hours; a temporary copy can be downloaded meanwhile.", restoreHintCloud: "Restoring takes from minutes to 48 hours, depending on the provider and storage class.",
     deleteTitle: "Delete {n} items?", deleteBody: "Folders are deleted with everything inside. This cannot be undone.",
     moveTitle: "Move {n} items", copyTitle: "Copy {n} items", targetDir: "Target folder (e.g. photos/2024/)",
     renameTitle: "Rename", newName: "New name", changeTypeTitle: "Change storage class of {n} items", restoreTitle: "Restore {n} items",

@@ -5,6 +5,7 @@ import Modal from "./Modal.vue";
 import Icon from "./Icon.vue";
 import { call, listen, type OpKind, type OpProgress } from "../lib/api";
 import { activeProfile, errText, toast } from "../lib/store";
+import { isQiniu, storageClasses } from "../lib/providers";
 import { baseName } from "../lib/format";
 
 const props = defineProps<{ op: OpKind["kind"]; keys: string[]; bucket: string; prefix: string }>();
@@ -17,6 +18,7 @@ const target = ref(props.prefix);
 const newName = ref(baseName(first));
 const storageClass = ref(1);
 const days = ref(1);
+const maxDays = isQiniu(activeProfile.value) ? 7 : 365;
 const confirmText = ref("");
 const progress = ref<OpProgress | null>(null);
 const jobId = ref<string | null>(null);
@@ -40,7 +42,7 @@ const needTyped = computed(() => props.op === "delete" && dirs.value > 0);
 const valid = computed(() => {
   if (props.op === "move" || props.op === "copy") return target.value.trim() !== props.prefix || props.op === "copy";
   if (props.op === "rename") return !!newName.value.trim() && !newName.value.includes("/") && newName.value !== baseName(first);
-  if (props.op === "restore") return days.value >= 1 && days.value <= 7;
+  if (props.op === "restore") return days.value >= 1 && days.value <= maxDays;
   if (needTyped.value) return confirmText.value.trim() === props.bucket;
   return true;
 });
@@ -115,13 +117,13 @@ onUnmounted(() => unlisten?.());
       <div v-else-if="op === 'change_type'" class="field">
         <label>{{ t("files.type") }}</label>
         <div class="seg wrap">
-          <button v-for="c in [0, 1, 4, 2, 3]" :key="c" :class="{ on: storageClass === c }" @click="storageClass = c">{{ t(`storage.${c}`) }}</button>
+          <button v-for="c in storageClasses()" :key="c" :class="{ on: storageClass === c }" @click="storageClass = c">{{ t(`storage.${c}`) }}</button>
         </div>
       </div>
       <div v-else class="field">
         <label>{{ t("ops.restoreDays") }}</label>
-        <input v-model.number="days" class="input" type="number" min="1" max="7" />
-        <span class="hint">{{ t("ops.restoreHint") }}</span>
+        <input v-model.number="days" class="input" type="number" min="1" :max="maxDays" />
+        <span class="hint">{{ t(isQiniu(activeProfile) ? "ops.restoreHint" : "ops.restoreHintCloud") }}</span>
       </div>
     </template>
 

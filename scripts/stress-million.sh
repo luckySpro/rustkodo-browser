@@ -1,7 +1,7 @@
 #!/bin/bash
 # 百万级压测：中途 kill -9 两次，再续传至完成
 B="$(cd "$(dirname "$0")/.." && pwd)/target/release"
-export RUSTKODO_AK=mock-ak RUSTKODO_SK=mock-sk RUSTKODO_UC_URL=http://127.0.0.1:9124 RUSTKODO_DATA_DIR=/tmp/stress/data
+export BUCKETFERRY_AK=mock-ak BUCKETFERRY_SK=mock-sk BUCKETFERRY_UC_URL=http://127.0.0.1:9124 BUCKETFERRY_DATA_DIR=/tmp/stress/data
 rm -rf /tmp/stress/data /tmp/stress/out
 $B/kodo-mock --port 9124 --files 1000000 --size 512 --per-dir 1000 > /tmp/stress/mock.log 2>&1 &
 MOCK=$!
@@ -12,10 +12,10 @@ monitor() { while kill -0 $1 2>/dev/null; do r=$(awk '/VmRSS/{print $2}' /proc/$
 T0=$(date +%s)
 for round in 1 2; do
   if [ $round -eq 1 ]; then
-    $B/rustkodo download test data/ -d /tmp/stress/out --domain http://127.0.0.1:9124/dl/test --concurrency 64 > /tmp/stress/dl$round.log 2>&1 &
+    $B/bucketferry download test data/ -d /tmp/stress/out --domain http://127.0.0.1:9124/dl/test --concurrency 64 > /tmp/stress/dl$round.log 2>&1 &
   else
-    ID=$($B/rustkodo tasks | awk 'NR==1{print $1}')
-    $B/rustkodo resume $ID > /tmp/stress/dl$round.log 2>&1 &
+    ID=$($B/bucketferry tasks | awk 'NR==1{print $1}')
+    $B/bucketferry resume $ID > /tmp/stress/dl$round.log 2>&1 &
   fi
   P=$!
   ( monitor $P ) &
@@ -23,9 +23,9 @@ for round in 1 2; do
   kill -9 $P; echo "round $round killed at $(date +%T)"
   sleep 1
 done
-ID=$($B/rustkodo tasks | awk 'NR==1{print $1}')
-echo "task $ID after kills: $($B/rustkodo tasks | head -1)"
-$B/rustkodo resume $ID > /tmp/stress/resume.log 2>&1 &
+ID=$($B/bucketferry tasks | awk 'NR==1{print $1}')
+echo "task $ID after kills: $($B/bucketferry tasks | head -1)"
+$B/bucketferry resume $ID > /tmp/stress/resume.log 2>&1 &
 P=$!
 monitor $P
 T1=$(date +%s)

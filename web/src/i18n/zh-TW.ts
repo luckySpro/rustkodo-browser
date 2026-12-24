@@ -1,5 +1,5 @@
 export default {
-  app: { name: "RustKodo", tagline: "海量檔案傳輸" },
+  app: { name: "BucketFerry 雲渡", tagline: "多雲海量檔案傳輸" },
   nav: { files: "檔案", transfers: "傳輸", settings: "設定", running: "{n} 個進行中" },
   common: {
     ok: "確定", cancel: "取消", save: "儲存", delete: "刪除", close: "關閉", refresh: "重新整理", search: "搜尋",
@@ -11,7 +11,10 @@ export default {
   setup: {
     title: "連線你的物件儲存",
     subtitle: "金鑰只儲存在本機的系統鑰匙串中，不會上傳。",
-    public: "七牛公有云", private: "私有云", s3: "S3 相容",
+    public: "七牛雲 Kodo", private: "七牛私有雲", s3: "其它 S3 相容",
+    provider: "平台", defaultRegion: "預設區域", otherRegion: "其它區域…", regionId: "區域代碼", regionHint: "各空間的實際區域會自動識別，這裡填常用的即可。",
+    onlyBuckets: "只使用這些空間", onlyBucketsHint: "子賬號沒有「列出全部空間」的許可權時填寫，多個用逗號分隔。",
+    customEndpoint: "自訂端點", customEndpointHint: "內網或傳輸加速時填寫，可用 {'{'}region{'}'} 代表區域；一般留空。",
     name: "賬號名稱", namePh: "例如：公司主賬號",
     ak: "AccessKey", sk: "SecretKey", skKeep: "留空則保持原金鑰",
     uc: "UC 地址", ucHint: "私有云部署的 UC 服務地址",
@@ -20,7 +23,7 @@ export default {
   },
   files: {
     loadFailed: "無法讀取這個目錄",
-    bucketNameHint: "3–63 位小寫字母、數字或連字號，全域唯一", domainEmpty: "留空則使用自動簽名的 S3 端點",
+    bucketNameHint: "3–63 位小寫字母、數字或連字號，全域唯一", domainEmpty: "留空則自動使用平台端點並簽名",
     buckets: "空間", searchBucket: "篩選空間", newBucket: "新建空間", noBuckets: "沒有可訪問的空間",
     chooseBucket: "選擇左側的空間開始瀏覽", root: "根目錄", filterPh: "按字首篩選當前目錄",
     name: "名稱", size: "大小", type: "儲存型別", modified: "修改時間",
@@ -28,13 +31,13 @@ export default {
     download: "下載", downloadSel: "下載 {n} 項", empty: "這個目錄是空的", loadMore: "載入更多",
     loadedMore: "已載入 {n} 項，還有更多", loaded: "共 {n} 項", selected: "已選 {n} 項",
     rename: "重新命名", move: "移動到…", copyTo: "複製到…", link: "獲取連結", changeType: "修改儲存型別",
-    restore: "解凍", preview: "預覽", domain: "下載域名", domainAuto: "自動（S3 端點簽名）",
+    restore: "解凍", preview: "預覽", domain: "下載域名", domainAuto: "自動（平台端點簽名）",
     domainHint: "私有空間會自動簽名。為空間設定預設下載域名後，新建任務預設使用該域名。",
     dropHint: "鬆開滑鼠即可上傳到 {path}",
     bucketRemark: "備註", deleteBucket: "刪除空間", deleteBucketConfirm: "刪除空間 {name}？空間必須為空。",
     folderName: "目錄名稱", bucketName: "空間名稱", bucketRegion: "區域",
   },
-  storage: { 0: "標準", 1: "低頻", 2: "歸檔", 3: "深度歸檔", 4: "歸檔直讀" },
+  storage: { 0: "標準", 1: "低頻", 2: "歸檔", 3: "深度歸檔", 4: "歸檔直讀", 5: "智慧分層", 6: "單區低頻", 7: "冷歸檔" },
   download: {
     title: "下載到本地", items: "將下載以下 {n} 項", dirNote: "目錄會自動展開列舉全部檔案，邊列舉邊下載。",
     dest: "儲存到", conflict: "本地已存在同名檔案時", skipSame: "大小相同則跳過", always: "總是覆蓋", never: "總是跳過",
@@ -89,7 +92,7 @@ export default {
     },
   },
   ops: {
-    typeBucket: "請輸入空間名稱 {name} 以確認", targetHint: "相對於空間 {bucket} 的根目錄，留空即根目錄", renameDirHint: "目錄下的所有檔案都會移動到新目錄。", restoreHint: "歸檔檔案解凍需要數分鐘到數小時，期間可下載暫時副本。",
+    typeBucket: "請輸入空間名稱 {name} 以確認", targetHint: "相對於空間 {bucket} 的根目錄，留空即根目錄", renameDirHint: "目錄下的所有檔案都會移動到新目錄。", restoreHint: "歸檔檔案解凍需要數分鐘到數小時，期間可下載暫時副本。", restoreHintCloud: "解凍需要幾分鐘到 48 小時，取決於平台和儲存型別。",
     deleteTitle: "刪除 {n} 項？", deleteBody: "目錄會連同其中所有檔案一起刪除，此操作不可恢復。",
     moveTitle: "移動 {n} 項", copyTitle: "複製 {n} 項", targetDir: "目標目錄（如 photos/2024/）",
     renameTitle: "重新命名", newName: "新名稱", changeTypeTitle: "修改 {n} 項的儲存型別", restoreTitle: "解凍 {n} 項",

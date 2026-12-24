@@ -9,9 +9,10 @@ import UpdateDialog from "../components/UpdateDialog.vue";
 import SaveModeField from "../components/SaveModeField.vue";
 import { LANGS } from "../i18n";
 import { call, pickDirectory, type AppInfo, type Profile, type Settings, type UpdateStatus } from "../lib/api";
+import { localName, providerOf } from "../lib/providers";
 import { applyAppearance, errText, loadProfiles, saveSettings, store, toast } from "../lib/store";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const sections = ["accounts", "transfer", "appearance", "about"] as const;
@@ -41,7 +42,8 @@ async function removeProfile() {
   }
 }
 function kindLabel(p: Profile) {
-  if (p.mode === "s3") return t("setup.s3");
+  const c = providerOf(p);
+  if (c) return c.id === "custom" ? t("setup.s3") : localName(c, locale.value);
   return p.uc_url && p.uc_url !== "https://uc.qiniuapi.com" ? t("setup.private") : t("setup.public");
 }
 
@@ -128,7 +130,7 @@ const swatch: Record<string, string> = { cangl: "#2E5D4A", zhuqiang: "#C41E3A", 
           <div class="grow">
             <div class="row"><b class="ellipsis">{{ p.name }}</b><span class="pill neutral">{{ kindLabel(p) }}</span>
               <span v-if="p.id === store.activeId" class="pill ok"><Icon name="check" :size="11" /> {{ t("settings.activeAccount") }}</span></div>
-            <div class="muted mono ellipsis small">{{ p.access_key }} · {{ p.mode === "s3" ? p.s3_endpoint : p.uc_url }}</div>
+            <div class="muted mono ellipsis small">{{ p.access_key }} · {{ p.mode === "s3" ? p.s3_endpoint || p.s3_region : p.uc_url }}</div>
           </div>
           <button v-if="p.id !== store.activeId" class="btn sm" @click="activate(p)">{{ t("settings.useAccount") }}</button>
           <button class="btn ghost sm icon" :title="t('common.edit')" @click="editing = p"><Icon name="edit" :size="14" /></button>
@@ -200,7 +202,7 @@ const swatch: Record<string, string> = { cangl: "#2E5D4A", zhuqiang: "#C41E3A", 
         <div class="group card about">
           <img src="/logo.svg" width="48" height="48" alt="" />
           <div class="grow">
-            <div class="row"><b class="serif">RustKodo Browser</b><span class="pill neutral num">v{{ info?.version }}</span></div>
+            <div class="row"><b class="serif">{{ t("app.name") }}</b><span class="pill neutral num">v{{ info?.version }}</span></div>
             <div class="muted small">M&amp;J Group · 473276@qq.com</div>
             <div class="muted small">{{ t("settings.license") }}</div>
           </div>

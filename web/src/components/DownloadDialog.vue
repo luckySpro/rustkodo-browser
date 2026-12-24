@@ -6,6 +6,7 @@ import Modal from "./Modal.vue";
 import Icon from "./Icon.vue";
 import SaveModeField from "./SaveModeField.vue";
 import { call, pickDirectory, pickOpenFile, type TransferOptions } from "../lib/api";
+import { isQiniu } from "../lib/providers";
 import { activeProfile, errText, refreshTasks, store, toast } from "../lib/store";
 import { baseName } from "../lib/format";
 
@@ -105,7 +106,7 @@ async function start() {
           <option v-if="domain && !domains.some((d) => domain.endsWith(d))" :value="domain">{{ domain }}</option>
         </select>
       </div>
-      <label class="row check"><input v-model="o.verify_hash" type="checkbox" /> <span>{{ t("download.verify") }}<br /><span class="muted small">{{ t("download.verifyHint") }}</span></span></label>
+      <label v-if="isQiniu(activeProfile)" class="row check"><input v-model="o.verify_hash" type="checkbox" /> <span>{{ t("download.verify") }}<br /><span class="muted small">{{ t("download.verifyHint") }}</span></span></label>
     </div>
     <div class="note"><Icon name="shield" :size="16" /><span>{{ t("download.manifestNote") }}</span></div>
     <template #footer>
