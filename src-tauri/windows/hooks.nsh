@@ -5,13 +5,14 @@
 !define OLD_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD_PRODUCT}"
 
 !macro NSIS_HOOK_POSTINSTALL
-  Push $0
-  Push $1
-  ReadRegStr $0 HKCU "${OLD_UNINSTKEY}" "UninstallString"
-  ${If} $0 != ""
-    ; 去掉首尾引号，$1 = 旧安装目录
-    StrCpy $0 $0 -1 1
-    ${GetParent} $0 $1
+  ; SetLnkAppUserModelId 会改写 $0–$5，这里只能用 $R8、$R9
+  Push $R8
+  Push $R9
+  ReadRegStr $R8 HKCU "${OLD_UNINSTKEY}" "UninstallString"
+  ${If} $R8 != ""
+    ; 去掉首尾引号，$R9 = 旧安装目录
+    StrCpy $R8 $R8 -1 1
+    ${GetParent} $R8 $R9
 
     ; 自动升级时安装程序默认不建快捷方式，按旧版已有的位置补上
     CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
@@ -22,17 +23,17 @@
     ${EndIf}
 
     ; 用户把新版装进了旧目录时不能运行旧卸载程序，否则会删掉刚装好的主程序
-    ${If} $1 != $INSTDIR
-    ${AndIf} ${FileExists} "$0"
+    ${If} $R9 != $INSTDIR
+    ${AndIf} ${FileExists} "$R8"
       ; _?= 让卸载程序在原地运行，ExecWait 才能等到它结束；它不会删除自身，随后手动清理
-      ExecWait '"$0" /S _?=$1'
-      Delete "$0"
-      RMDir "$1"
+      ExecWait '"$R8" /S _?=$R9'
+      Delete "$R8"
+      RMDir "$R9"
     ${EndIf}
     DeleteRegKey HKCU "${OLD_UNINSTKEY}"
     Delete "$SMPROGRAMS\${OLD_PRODUCT}.lnk"
     Delete "$DESKTOP\${OLD_PRODUCT}.lnk"
   ${EndIf}
-  Pop $1
-  Pop $0
+  Pop $R9
+  Pop $R8
 !macroend

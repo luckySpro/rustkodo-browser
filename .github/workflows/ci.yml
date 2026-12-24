@@ -91,7 +91,10 @@ jobs:
             "用户数据保留"     = (Get-Content "$env:APPDATA\RustKodo\profiles.json") -eq "keep"
           }
           $checks.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }
-          if ($checks.Values -contains $false) { exit 1 }
+          if ($checks.Values -contains $false) {
+            Get-ChildItem -Recurse "$env:LOCALAPPDATA\RustKodo Browser" -ErrorAction SilentlyContinue | Out-String
+            exit 1
+          }
       - name: Upgrade from RustKodo Browser (deb)
         if: runner.os == 'Linux'
         env:
