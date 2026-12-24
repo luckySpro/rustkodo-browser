@@ -12,7 +12,7 @@ pub mod provider;
 mod s3;
 pub mod sigv4;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -144,8 +144,8 @@ struct Inner {
     hosts: Mutex<HashMap<String, BucketHosts>>,
     /// S3 模式：空间 → 区域
     regions: Mutex<HashMap<String, String>>,
-    /// 只能用自定义域名访问的空间
-    cname_only: Mutex<HashSet<String>>,
+    /// 阿里云：空间 → 是否只能用自定义域名读写；没有记录表示还没试过
+    cname_only: Mutex<HashMap<String, bool>>,
 }
 
 #[derive(Clone)]
@@ -185,7 +185,7 @@ impl Client {
                 next_transfer: AtomicUsize::new(0),
                 hosts: Mutex::new(HashMap::new()),
                 regions: Mutex::new(HashMap::new()),
-                cname_only: Mutex::new(HashSet::new()),
+                cname_only: Mutex::new(HashMap::new()),
             }),
         })
     }

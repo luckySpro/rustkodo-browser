@@ -97,6 +97,10 @@ fn cname_domain(c: &Client, bucket: &str) -> Option<String> {
     })
 }
 
+fn cname_only(c: &Client, bucket: &str) -> bool {
+    c.inner.cname_only.lock().get(bucket) == Some(&true)
+}
+
 /// 空间所在区域。各家的签名或端点都依赖它，识别后缓存。
 async fn bucket_region(c: &Client, bucket: &str) -> Result<String> {
     if let Some(r) = c.inner.regions.lock().get(bucket) {
@@ -157,11 +161,15 @@ pub async fn presign_get(c: &Client, bucket: &str, key: &str, expires: u64) -> R
     // 重启后续传时，下载链接可能是这个空间的第一个请求：先列举一次，确认默认域名能否使用
     if c.provider() == Provider::Aliyun
         && cname_domain(c, bucket).is_some()
-        && !c.inner.regions.lock().contains_key(bucket)
+        && !c.inner.cname_only.lock().contains_key(bucket)
     {
-        let _ = list(c, bucket, "", false, None, 1).await;
+        match list(c, bucket, "", false, None, 1).await {
+            Err(e) if e.is_retryable() => return Err(e),
+            // 没有列举权限等错误不影响下载，由下载请求自己报告
+            _ => {}
+        }
     }
-    if c.inner.cname_only.lock().contains(bucket) {
+    if cname_only(c, bucket) {
         if let Some(d) = cname_domain(c, bucket) {
             return domain_url(c, &d, bucket, key, expires).await;
         }
@@ -296,10 +304,20 @@ async fn send(c: &Client, r: Req<'_>) -> Result<reqwest::Response> {
                     b = r.bucket
                 )));
             }
-            c.inner.cname_only.lock().insert(r.bucket.to_string());
+            c.inner.cname_only.lock().insert(r.bucket.to_string(), true);
             check(send_to(c, &region, &r).await?).await
         }
-        other => other,
+        other => {
+            // 收到明确答复，说明默认域名可用
+            let answered = !matches!(&other, Err(e) if e.is_retryable());
+            if c.provider() == Provider::Aliyun && !r.manage && answered {
+                let mut seen = c.inner.cname_only.lock();
+                if !seen.contains_key(r.bucket) {
+                    seen.insert(r.bucket.to_string(), false);
+                }
+            }
+            other
+        }
     }
 }
 
@@ -323,7 +341,7 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response> {
 async fn send_to(c: &Client, region: &str, r: &Req<'_>) -> Result<reqwest::Response> {
     let dialect = c.provider().dialect();
     let creds = c.credentials();
-    let cname = (!r.manage && c.inner.cname_only.lock().contains(r.bucket))
+    let cname = (!r.manage && cname_only(c, r.bucket))
         .then(|| cname_domain(c, r.bucket))
         .flatten();
     let t = match cname {

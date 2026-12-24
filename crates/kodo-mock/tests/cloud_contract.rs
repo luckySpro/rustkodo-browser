@@ -91,6 +91,11 @@ fn forbidden_head(m: &Method, p: &str, q: &str) -> Response {
 #[tokio::test]
 async fn aliyun_fallback_covers_head_download_and_domains() {
     let (ep, public) = serve(|m, p, q| match q {
+        _ if p == "/" => "<ListAllMyBucketsResult><Buckets><Bucket><Name>b</Name>\
+            <Location>oss-cn-hangzhou</Location><Region>cn-hangzhou</Region>\
+            <CreationDate>2026-01-01T00:00:00.000Z</CreationDate></Bucket></Buckets>\
+            </ListAllMyBucketsResult>"
+            .into_response(),
         "cname=" | "cname" => "<ListCnameResult><Cname><Domain>a.example.com</Domain>\
             <Status>Enabled</Status></Cname></ListCnameResult>"
             .into_response(),
@@ -116,6 +121,12 @@ async fn aliyun_fallback_covers_head_download_and_domains() {
     // 查询绑定的域名是空间管理接口，仍走默认域名
     assert_eq!(c.bucket_domains("b").await.unwrap(), ["a.example.com"]);
     assert_eq!(public.lock().unwrap().last().unwrap(), "GET /b/");
+
+    // 列举空间会缓存区域，但不能说明默认域名可用
+    let c = new();
+    c.list_buckets().await.unwrap();
+    let url = c.download_url("b", "a.txt", None, 60).await.unwrap();
+    assert!(url.starts_with(&format!("{domain}/a.txt?")), "{url}");
 
     // 重启后继续下载：没有列举过，第一个下载链接也要用自定义域名
     let url = new().download_url("b", "a.txt", None, 60).await.unwrap();
