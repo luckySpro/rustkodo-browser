@@ -50,6 +50,18 @@ struct Shared {
 
 /// 运行一个下载任务直到完成、暂停或出错。
 pub async fn run(ctx: RunContext) -> RunResult {
+    let manifest = ctx.manifest.clone();
+    let result = run_inner(ctx).await;
+    if let RunResult::Error { message } = &result {
+        let _ = manifest.update_meta(|m| {
+            m.status = TaskStatus::Error;
+            m.last_error = Some(message.clone());
+        });
+    }
+    result
+}
+
+async fn run_inner(ctx: RunContext) -> RunResult {
     let meta = match ctx.manifest.meta() {
         Ok(m) => m,
         Err(e) => {
@@ -63,6 +75,11 @@ pub async fn run(ctx: RunContext) -> RunResult {
         let o = opts.clone();
         let _ = ctx.manifest.update_meta(|m| m.options = o);
     }
+    // 先标成进行中：预检会重试，期间界面要能暂停
+    let _ = ctx.manifest.update_meta(|m| {
+        m.status = TaskStatus::Running;
+        m.last_error = None;
+    });
     // 预检下载地址：没有指定域名且该区域没有 S3 端点时，改用空间绑定的第一个域名；
     // 仍不可用则整个任务报错，而不是让每个文件各自失败。
     if opts.domain.as_deref().unwrap_or("").is_empty() {
@@ -97,11 +114,6 @@ pub async fn run(ctx: RunContext) -> RunResult {
             message: format!("无法创建保存目录 {}: {e}", dest.display()),
         };
     }
-    let _ = ctx.manifest.update_meta(|m| {
-        m.status = TaskStatus::Running;
-        m.last_error = None;
-    });
-
     let (write_dest, stage, archive) = match opts.save_mode {
         SaveMode::Direct => (dest.clone(), None, None),
         SaveMode::Staging => {
